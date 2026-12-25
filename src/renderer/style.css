@@ -124,3 +124,16 @@ body:is(.setting,.tooling) :is(#scene,main,#teamopen,#toolsopen,#pick,#dir){disp
 .me{display:flex;flex-wrap:wrap;gap:16px;margin-top:10px}.me svg{flex:1 1 300px;max-width:400px;border-radius:10px;align-self:flex-start}.mefields{flex:1 1 260px;display:grid;gap:6px}
 .mefields label,.swatches span{font-size:14px;font-weight:500}.mefields :is(input,select){min-height:44px;border:2px solid var(--line);border-radius:10px;background:var(--bg);padding:0 12px;width:100%}
 .swatches{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:4px}.swatches span{min-width:64px}.member .swatches button{width:36px;min-height:36px;padding:0;border-radius:50%;border:2px solid var(--line)}.member .swatches [aria-pressed=true]{outline:3px solid var(--ink);outline-offset:2px}
+/* Офис подстраивается под высоту окна, а строка с кнопкой не уходит за нижний край */
+#scene{overflow:clip}#stage{max-width:clamp(480px,calc((100dvh - 372px)*2),1240px)}#stage svg{overflow:visible}
+#desk{padding-block:14px 20px}#f{gap:10px 12px}#t{min-height:84px}
+.send{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;align-items:center;position:sticky;bottom:0;z-index:2;background:var(--bg);padding-block:4px 8px}
+.send :is(.edit,#hint){grid-column:1}.send #go{grid-column:2;grid-row:1/3}
+.folder{flex-wrap:wrap;justify-content:flex-end}#theme{min-height:44px;border:0;border-radius:10px;padding:0 10px;background:#fff;color:#14204a;font-weight:500;color-scheme:light}
+/* Время суток: небо, свет на стенах и на полу */
+:root{--hills:#6f8fe0;--sun:#ffd84a}
+:root[data-phase=morning]{--wall:#2c7187;--floor:#fbdc8f;--floor2:#f0c870;--sky:#ffd3bd;--hills:#7fa8a0;--sun:#fff3c4}
+:root[data-phase=evening]{--bg:#1d1430;--soft:#2f2149;--line:#5a4680;--wall:#4b2a5e;--floor:#a4573f;--floor2:#8f4734;--desk:#f0d3c0;--sky:#ff9f63;--hills:#6d3f78;--sun:#ffe08a}
+:root[data-phase=night]{--sun:#f4f1dc;--hills:#4a5fae}
+#stage .sun{fill:var(--sun)}[data-phase=morning] #stage .sun{transform:translate(-7px,15px)}[data-phase=evening] #stage .sun{transform:translate(-4px,19px)}
+#stage .stars{visibility:hidden}[data-phase=night] #stage .stars{visibility:visible}

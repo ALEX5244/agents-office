@@ -3,6 +3,7 @@ import { JobQueue } from '../shared/queue.ts';
 import type { AgentEvent, AgentId, AgentInfo, ChangedFile, ChangeSet, Decision, HistoryEntry, Mode, OfficeApi } from '../shared/types.ts';
 import { Boss } from './boss.ts';
 import { $, button, el } from './dom.ts';
+import { isDark, phaseNow, THEMES, type Theme } from '../shared/daytime.ts';
 import { Character, LOOKS, wait, type Look } from './office.ts';
 import { Mirror, Team } from './setup.ts';
 import { Toolbox } from './tools.ts';
@@ -593,6 +594,17 @@ $('wipeyes').onclick = () => void office.forget(past.flat().map((e) => e.id)).th
 showFolder(null);
 arrange();
 void office.getState().then((state) => {
+  const theme = $<HTMLSelectElement>('theme');
+  theme.append(...Object.entries(THEMES).map(([value, textContent]) => el('option', { value, textContent })));
+  theme.value = state.theme;
+  const dress = () => {
+    const phase = phaseNow(theme.value as Theme), root = document.documentElement.dataset;
+    if (root.phase !== phase) { root.phase = phase; root.theme = isDark(phase) ? 'dark' : 'light'; }
+  };
+  theme.onchange = () => { dress(); void office.setTheme(theme.value as Theme); };
+  dress();
+  setInterval(dress, 30_000);
+  addEventListener('focus', dress); // Mac мог проспать смену времени суток
   known = state.team;
   boss.look(state.me);
   new Mirror(state.me, (me) => { boss.look(me); void office.setMe(me); });

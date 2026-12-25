@@ -19,6 +19,7 @@ const api: OfficeApi = {
   gitProblem: () => ipcRenderer.invoke('git-problem'),
   installGit: () => ipcRenderer.invoke('install-git'),
   finishSetup: () => ipcRenderer.invoke('finish-setup'),
+  setTheme: (theme) => ipcRenderer.invoke('set-theme', theme),
   setMe: (me) => ipcRenderer.invoke('set-me', me),
   onInstall: (handler) => { ipcRenderer.on('install-text', (_e, id: AgentId, text: string) => handler(id, text)); },
   checkAgent: (id) => ipcRenderer.invoke('check-agent', id),

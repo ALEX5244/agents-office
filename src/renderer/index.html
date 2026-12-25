@@ -3,7 +3,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Офис агентов</title>
 <link rel="stylesheet" href="style.css"></head><body>
-<header><div class="wrap"><h1>Офис агентов</h1><div class="folder"><p id="dir"></p><button type="button" id="teamopen">Команда</button><button type="button" id="toolsopen">Инструменты</button><button type="button" id="pick">Выбрать папку</button></div></div></header>
+<header><div class="wrap"><h1>Офис агентов</h1><div class="folder"><p id="dir"></p><select id="theme" aria-label="Тема оформления"></select><button type="button" id="teamopen">Команда</button><button type="button" id="toolsopen">Инструменты</button><button type="button" id="pick">Выбрать папку</button></div></div></header>
 <section id="setup" class="wrap" hidden><h2>Собери команду</h2><p>Агенты работают под твоими собственными аккаунтами, через официальные программы на этом Mac. Любого можно пропустить: хватит и одного.</p>
 <div id="team"></div>
 <article class="member"><h3>Ты в офисе</h3><div class="me"><svg viewBox="318 346 366 154" aria-hidden="true"><rect x="318" y="346" width="366" height="154" fill="var(--floor)"/><g id="mebox"></g></svg><div class="mefields">
@@ -28,10 +28,10 @@
 <div id="scene"><div id="stage">
 <svg viewBox="0 0 1000 500" role="group" aria-label="Офис: агенты за столами, внизу твой стол">
 <rect width="1000" height="145" fill="var(--wall)"/><rect y="145" width="1000" height="355" fill="var(--floor)"/>
-<g stroke="var(--floor2)" stroke-width="3"><path d="M0 215H1000M0 290H1000M0 370H1000M0 450H1000M120 145V215M460 145V215M760 145V215M300 215V290M660 215V290M90 290V370M480 290V370M880 290V370M250 370V450M720 370V450"/></g>
-<rect y="140" width="1000" height="9" fill="#14204a" opacity=".35"/>
-<g><rect x="290" y="18" width="100" height="88" rx="4" fill="#fff"/><rect x="297" y="25" width="86" height="74" fill="var(--sky)"/><path d="M297 99V74l18-14 16 16 20-26 32 30v19z" fill="#6f8fe0"/><path d="M340 25v74" stroke="#fff" stroke-width="5"/>
-<rect x="610" y="18" width="100" height="88" rx="4" fill="#fff"/><rect x="617" y="25" width="86" height="74" fill="var(--sky)"/><circle cx="683" cy="45" r="10" fill="#fff"/><path d="M617 99V80l24-20 22 18 16-12 24 20v13z" fill="#6f8fe0"/><path d="M660 25v74" stroke="#fff" stroke-width="5"/></g>
+<g stroke="var(--floor2)" stroke-width="3"><path d="M-1500 215H2500M-1500 290H2500M-1500 370H2500M-1500 450H2500M120 145V215M460 145V215M760 145V215M300 215V290M660 215V290M90 290V370M480 290V370M880 290V370M250 370V450M720 370V450"/></g>
+<rect x="-1500" y="140" width="4000" height="9" fill="#14204a" opacity=".35"/>
+<g><rect x="290" y="18" width="100" height="88" rx="4" fill="#fff"/><rect x="297" y="25" width="86" height="74" fill="var(--sky)"/><g class="stars" fill="#fff"><circle cx="306" cy="36" r="1.6"/><circle cx="322" cy="48" r="1.2"/><circle cx="354" cy="34" r="1.6"/><circle cx="374" cy="46" r="1.2"/></g><path d="M297 99V74l18-14 16 16 20-26 32 30v19z" fill="var(--hills)"/><path d="M340 25v74" stroke="#fff" stroke-width="5"/>
+<rect x="610" y="18" width="100" height="88" rx="4" fill="#fff"/><rect x="617" y="25" width="86" height="74" fill="var(--sky)"/><circle class="sun" cx="683" cy="45" r="10"/><g class="stars" fill="#fff"><circle cx="626" cy="38" r="1.6"/><circle cx="644" cy="52" r="1.2"/><circle cx="650" cy="33" r="1.3"/><circle cx="670" cy="62" r="1.2"/></g><path d="M617 99V80l24-20 22 18 16-12 24 20v13z" fill="var(--hills)"/><path d="M660 25v74" stroke="#fff" stroke-width="5"/></g>
 <g><path d="M35 200l6 46h34l6-46z" fill="#d93a2b"/><path d="M58 202C20 190 18 150 24 130c22 12 32 36 34 60 0-40 2-62 14-84 14 26 8 60-10 84 12-18 24-26 38-28-2 24-20 40-42 40z" fill="#23854f"/></g>
 <g><rect x="926" y="150" width="50" height="104" rx="6" fill="#fff"/><rect x="934" y="190" width="34" height="26" fill="#14204a"/><path d="M944 214h14l-2-12h-10z" fill="#fff"/><circle cx="941" cy="172" r="5" fill="#d93a2b"/><circle cx="957" cy="172" r="5" fill="#2b59c3"/></g>
 <ellipse cx="500" cy="385" rx="250" ry="60" fill="#d93a2b"/><ellipse cx="500" cy="385" rx="228" ry="49" fill="none" stroke="#fff" stroke-width="3"/>
@@ -39,7 +39,7 @@
 <g id="boss"></g>
 </svg><div id="bubs"></div></div></div>
 <main class="wrap"><section id="desk"><form id="f"><label for="t">Что кому сделать?</label>
-<div id="talk" hidden></div><div class="modes" id="modes" role="group" aria-label="Режим"></div><textarea id="t" maxlength="100000"></textarea><label class="edit"><input type="checkbox" id="edit">Разрешить правки в файлах для этого задания</label><div id="notice" role="alert" hidden></div><p id="hint" aria-live="polite"></p><button id="go">Раздать задания</button></form></section>
+<div id="talk" hidden></div><div class="modes" id="modes" role="group" aria-label="Режим"></div><textarea id="t" maxlength="100000"></textarea><div id="notice" role="alert" hidden></div><div class="send"><label class="edit"><input type="checkbox" id="edit">Разрешить правки в файлах для этого задания</label><p id="hint" aria-live="polite"></p><button id="go">Раздать задания</button></div></form></section>
 <section id="cards" aria-label="Агенты"></section>
 <section id="nobody" hidden><p id="nobodytext" role="status"></p><button type="button" id="nobodyadd" class="main">Собрать команду</button></section>
 <section id="tray"><h2>Готово, лежит у тебя на столе</h2><p id="empty">Пока пусто. Здесь появятся ответы.</p><ul id="out" aria-live="polite"></ul></section>

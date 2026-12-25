@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { isTheme, type Theme } from '../shared/daytime.ts';
 import { cleanMe, type Me } from '../shared/me.ts';
 import { AGENT_IDS, type AgentId } from '../shared/types.ts';
 
@@ -16,6 +17,7 @@ export interface Settings {
   met: AgentId[];
   /** Имя и внешность человека в офисе. */
   me: Me;
+  theme: Theme;
   /** Мастер первого запуска пройден. */
   setupDone: boolean;
 }
@@ -25,7 +27,7 @@ export const isModelId = (value: unknown): value is string => typeof value === '
 
 /** Личные настройки. Лежат в папке данных приложения у каждого пользователя. */
 export class SettingsStore {
-  readonly data: Settings = { projectDir: null, programs: {}, models: {}, modelLists: {}, skipped: [], met: [], me: cleanMe(null), setupDone: false };
+  readonly data: Settings = { projectDir: null, programs: {}, models: {}, modelLists: {}, skipped: [], met: [], me: cleanMe(null), theme: 'time', setupDone: false };
   readonly #file: string;
   constructor(file: string) {
     this.#file = file;
@@ -37,6 +39,7 @@ export class SettingsStore {
       if (Array.isArray(saved?.skipped)) this.data.skipped = AGENT_IDS.filter((id) => saved.skipped!.includes(id));
       if (Array.isArray(saved?.met)) this.data.met = AGENT_IDS.filter((id) => saved.met!.includes(id));
       this.data.me = cleanMe(saved?.me);
+      if (isTheme(saved?.theme)) this.data.theme = saved.theme;
       for (const id of AGENT_IDS) {
         const path = saved?.programs?.[id];
         if (typeof path === 'string') this.data.programs[id] = path;

@@ -1,3 +1,4 @@
+import type { Theme } from './daytime.ts';
 import type { Me } from './me.ts';
 
 export const AGENT_IDS = ['claude', 'codex', 'gemini'] as const;
@@ -78,7 +79,7 @@ export interface PendingChange { agent: AgentId; task: string; answer: string; m
 export interface ChangeResult { ok: boolean; message: string }
 export type EditStatus = { state: 'ready'; dirty: string[] } | { state: 'no-git' } | { state: 'unavailable'; message: string };
 
-export interface AppState { setupDone: boolean; me: Me; /** Кто был в офисе в прошлый раз. */ team: AgentId[]; projectDir: string | null; pending: PendingChange[]; history: HistoryEntry[] }
+export interface AppState { setupDone: boolean; theme: Theme; me: Me; /** Кто был в офисе в прошлый раз. */ team: AgentId[]; projectDir: string | null; pending: PendingChange[]; history: HistoryEntry[] }
 
 export interface FolderResult { projectDir: string | null; error?: string }
 
@@ -114,6 +115,7 @@ export interface OfficeApi {
   installGit(): Promise<void>;
   finishSetup(): Promise<void>;
   setMe(me: Me): Promise<void>;
+  setTheme(theme: Theme): Promise<void>;
   onInstall(handler: (id: AgentId, text: string) => void): void;
   checkAgent(id: AgentId): Promise<AgentInfo>;
   chooseProgram(id: AgentId): Promise<AgentInfo>;

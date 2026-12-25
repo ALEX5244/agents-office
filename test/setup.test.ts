@@ -1,3 +1,4 @@
+import { phaseAt, phaseNow } from '../src/shared/daytime.ts';
 import { cleanMe } from '../src/shared/me.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -59,6 +60,14 @@ test('имя и внешность: берём только известные �
   const file = join(dir(), 's.json'), s = new SettingsStore(file);
   s.data.me = cleanMe({ name: 'Аня' }); s.data.met = ['codex']; s.save();
   const again = new SettingsStore(file).data; assert.equal(again.me.name, 'Аня'); assert.deepEqual(again.met, ['codex']);
+});
+test('время суток: границы и закреплённая тема', () => {
+  assert.deepEqual([0, 5, 6, 10, 11, 17, 18, 21, 22, 23].map(phaseAt), ['night', 'night', 'morning', 'morning', 'day', 'day', 'evening', 'evening', 'night', 'night']);
+  assert.equal(phaseNow('light', new Date(2026, 0, 1, 2)), 'day'); assert.equal(phaseNow('dark', new Date(2026, 0, 1, 14)), 'night');
+});
+test('тема: по умолчанию по часам, чужое значение не берём', () => {
+  const store = (text: string) => { const f = join(dir(), 's.json'); writeFileSync(f, text); return new SettingsStore(f).data.theme; };
+  assert.deepEqual(['{}', '{"theme":"light"}', '{"theme":"constructor"}', '{"theme":5}'].map(store), ['time', 'light', 'time', 'time']);
 });
 test('мастер открывается только новому человеку', () => {
   const store = (text?: string) => { const f = join(dir(), 's.json'); if (text) writeFileSync(f, text); return new SettingsStore(f).data; };

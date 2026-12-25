@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, safeStorage, session, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, session, type IpcMainInvokeEvent } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AGENT_IDS, type AgentEvent, type AgentId, type AgentInfo, type AppState, type ChangeResult, type FolderResult, type HistoryEntry, type RunRequest, type ToolDraft } from '../shared/types.ts';
+import { isDark, isTheme, phaseNow } from '../shared/daytime.ts';
 import type { AgentAdapter, Question, Run, ToolServer } from './agents/adapter.ts';
 import { claude } from './agents/claude.ts';
 import { codex } from './agents/codex.ts';
@@ -27,6 +28,10 @@ const page = pathToFileURL(join(__dirname, 'index.html')).href;
 interface Job { agent: AgentId; stopped: boolean; run?: Run; refused: number; asks: Map<string, (allow: boolean) => void> }
 const runs = new Map<string, Job>();
 let win: BrowserWindow | null = null;
+/** Цвет окна, пока страница не нарисована: без него при запуске и растягивании мелькает чужой фон. */
+/** Рамка окна и системные списки следуют за временем суток вместе с офисом. */
+const dress = () => { const want = isDark(phaseNow(settings.data.theme)) ? 'dark' : 'light'; if (nativeTheme.themeSource !== want) nativeTheme.themeSource = want; };
+const backdrop = () => (nativeTheme.shouldUseDarkColors ? '#10142f' : '#ffffff');
 let settings: SettingsStore;
 let changes: Changes;
 let history: History;
@@ -79,7 +84,7 @@ function registerApi() {
   handle('state', async (): Promise<AppState> => {
     const saved = settings.data.projectDir;
     const checked = saved ? folder(saved) : null;
-    return { setupDone: settings.data.setupDone, me: settings.data.me, team: settings.data.met.filter((id) => !settings.data.skipped.includes(id)), projectDir: checked && 'dir' in checked ? checked.dir : null, pending: await changes.pending(), history: history.list() };
+    return { setupDone: settings.data.setupDone, theme: settings.data.theme, me: settings.data.me, team: settings.data.met.filter((id) => !settings.data.skipped.includes(id)), projectDir: checked && 'dir' in checked ? checked.dir : null, pending: await changes.pending(), history: history.list() };
   });
 
   handle('choose-folder', async (): Promise<FolderResult> => {
@@ -153,6 +158,12 @@ function registerApi() {
   });
   handle('git-problem', () => gitProblem());
   handle('install-git', () => new Promise<void>((resolve) => { execFile('/usr/bin/xcode-select', ['--install'], () => resolve()); }));
+  handle('set-theme', (theme) => {
+    if (!isTheme(theme)) return;
+    settings.data.theme = theme;
+    dress();
+    settings.save();
+  });
   handle('set-me', (me) => { settings.data.me = cleanMe(me); settings.save(); });
   handle('finish-setup', () => { settings.data.setupDone = true; settings.save(); });
 
@@ -391,7 +402,7 @@ async function settle(copy: Copy, last: AgentEvent, after?: string): Promise<Age
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1180, height: 900, minWidth: 420, minHeight: 500, title: 'Офис агентов', backgroundColor: '#2b59c3',
+    width: 1180, height: 900, minWidth: 420, minHeight: 500, title: 'Офис агентов', backgroundColor: backdrop(),
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false,
@@ -443,6 +454,9 @@ else {
     history = new History(join(app.getPath('userData'), 'history.json'));
     session.defaultSession.setPermissionRequestHandler((_wc, _permission, allow) => allow(false));
     registerApi();
+    dress();
+    setInterval(dress, 30_000);
+    nativeTheme.on('updated', () => win?.setBackgroundColor(backdrop()));
     createMenu();
     createWindow();
   });
