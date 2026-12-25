@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; media-src office-media:; base-uri 'none'; form-action 'none'">
 <title>Офис агентов</title>
 <link rel="stylesheet" href="style.css"></head><body>
 <header><div class="wrap"><h1>Офис агентов</h1><div class="folder"><p id="dir"></p><select id="theme" aria-label="Тема оформления"></select><button type="button" id="teamopen">Команда</button><button type="button" id="toolsopen">Инструменты</button><button type="button" id="pick">Выбрать папку</button></div></div></header>
@@ -39,7 +39,7 @@
 <g id="boss"></g>
 </svg><div id="bubs"></div></div></div>
 <main class="wrap"><section id="desk"><form id="f"><label for="t">Что кому сделать?</label>
-<div id="talk" hidden></div><div class="modes" id="modes" role="group" aria-label="Режим"></div><textarea id="t" maxlength="100000"></textarea><div id="photos" hidden></div><div id="notice" role="alert" hidden></div><div class="send"><div class="sendrow"><button type="button" id="photoadd">Прикрепить фото</button><input type="file" id="photofile" accept="image/*,.heic,.heif" multiple hidden><label class="edit"><input type="checkbox" id="edit">Разрешить правки в файлах для этого задания</label></div><p id="hint" aria-live="polite"></p><button id="go">Раздать задания</button></div></form></section>
+<div id="talk" hidden></div><div class="modes" id="modes" role="group" aria-label="Режим"></div><textarea id="t" maxlength="100000"></textarea><div id="photos" hidden></div><div id="notice" role="alert" hidden></div><div class="send"><div class="sendrow"><button type="button" id="photoadd">Фото, видео, музыка</button><input type="file" id="photofile" accept="image/*,.heic,.heif,video/*,audio/*" multiple hidden><label class="edit"><input type="checkbox" id="edit">Разрешить правки в файлах для этого задания</label></div><p id="hint" aria-live="polite"></p><button id="go">Раздать задания</button></div></form></section>
 <section id="cards" aria-label="Агенты"></section>
 <section id="nobody" hidden><p id="nobodytext" role="status"></p><button type="button" id="nobodyadd" class="main">Собрать команду</button></section>
 <section id="tray"><h2>Готово, лежит у тебя на столе</h2><p id="empty">Пока пусто. Здесь появятся ответы.</p><ul id="out" aria-live="polite"></ul></section>

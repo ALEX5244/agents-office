@@ -11,6 +11,8 @@ exports.picture = (text, dir) => {
   const to = path.join(process.env.HOME, dir); fs.mkdirSync(to, { recursive: true });
   fs.writeFileSync(path.join(to, 'pic.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64'));
 };
+/** Ответ с планом монтажа: ПЛАН={…} в задании. */
+exports.plan = (text) => { const m = /ПЛАН=(\{.*\})/.exec(text); return m && `Сделаю так.\n<<<МОНТАЖ\n${m[1]}\nМОНТАЖ>>>`; };
 exports.command = (text) => /КОМАНДА=(.+)/.exec(text)?.[1];
 exports.shell = (command) => execFileSync('/bin/sh', ['-c', command], { encoding: 'utf8' });
 exports.lines = (onValue) => {

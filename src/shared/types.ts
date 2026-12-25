@@ -1,5 +1,6 @@
 import type { Theme } from './daytime.ts';
 import type { Me } from './me.ts';
+import type { Media, Montage } from './montage.ts';
 
 export const AGENT_IDS = ['claude', 'codex', 'gemini'] as const;
 export type AgentId = (typeof AGENT_IDS)[number];
@@ -36,7 +37,7 @@ export type AgentEvent =
   /** Агент ждёт решения человека. text: точная команда или запрос. */
   | { type: 'ask'; askId: string; kind: 'command' | 'search' | 'tool'; text: string }
   | { type: 'done'; text: string; model?: string; sessionId?: string; denied: number; /** Сколько раз человек ответил «Нет». */ refused?: number; changes?: ChangeSet; note?: string; entry?: HistoryEntry;
-    /** Прежние правки, которые вошли в эти. */ replaced?: string; images?: string[] }
+    /** Прежние правки, которые вошли в эти. */ replaced?: string; images?: string[]; montage?: Montage }
   | { type: 'error'; message: string; entry?: HistoryEntry }
   | { type: 'stopped'; entry?: HistoryEntry };
 
@@ -54,6 +55,8 @@ export interface HistoryEntry {
   answer: string; model: string; seconds: number;
   /** Фото к заданию и картинки, созданные агентом: имена в хранилище приложения. */
   photos?: string[]; images?: string[];
+  /** Видео и музыка к заданию, план монтажа и собранный по нему ролик. */
+  media?: Media[]; montage?: Montage; video?: string;
   sessionId?: string; denied?: number; refused?: number; note?: string;
   files?: Pick<ChangedFile, 'path' | 'status' | 'added' | 'removed'>[];
   changeId?: string; decision?: Decision;
@@ -68,6 +71,8 @@ export interface RunRequest {
   /** Продолжить этот разговор. */
   thread?: string;
   photos?: string[];
+  /** Имена приложенных видео и музыки. */
+  media?: string[];
 }
 
 export interface ChangedFile { path: string; status: 'added' | 'modified' | 'deleted'; added: number; removed: number; patch: string }
@@ -126,6 +131,13 @@ export interface OfficeApi {
   convertPhoto(data: Uint8Array): Promise<Uint8Array>;
   photo(name: string): Promise<{ data: Uint8Array; type: string } | null>;
   savePhoto(name: string): Promise<void>;
+  /** Делает копию видео или музыки у приложения. Исходный файл не меняется. */
+  addMedia(file: File): Promise<Media | { error: string }>;
+  /** Собрать ролик по плану из этого ответа. */
+  makeVideo(entryId: string): Promise<{ video?: string; error?: string }>;
+  stopVideo(): Promise<void>;
+  onVideo(handler: (entryId: string, share: number) => void): void;
+  saveVideo(name: string): Promise<void>;
   onInstall(handler: (id: AgentId, text: string) => void): void;
   checkAgent(id: AgentId): Promise<AgentInfo>;
   chooseProgram(id: AgentId): Promise<AgentInfo>;

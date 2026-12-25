@@ -1,5 +1,6 @@
 import type { OfficeApi } from '../shared/types.ts';
 import { splitLinks } from '../shared/links.ts';
+import { clock, type Media } from '../shared/montage.ts';
 import { $, button, el } from './dom.ts';
 
 /** Ответ показываем как текст. Адреса сайтов становятся ссылками, HTML из ответа не выполняется. */
@@ -40,6 +41,10 @@ export function gallery(office: OfficeApi, names: string[] | undefined, alt: str
   }))];
 }
 
+/** Приложенные видео и музыка: название и длина. */
+export const mediaChip = (m: Media, ...more: HTMLElement[]) => el('span', { className: 'clip' }, `${m.kind === 'video' ? 'Видео' : 'Музыка'}: ${m.title}, ${clock(m.seconds)}`, ...more);
+const isMedia = (file: File) => /^(video|audio)\//.test(file.type) || /\.(mov|mp4|m4v|mp3|m4a|wav|aiff?|aac|mkv|avi|webm)$/i.test(file.name);
+
 const MAX = 5, SIDE = 2000;
 /** Уменьшает фото и поворачивает как надо. Заодно пропадают скрытые данные снимка, например место съёмки. */
 async function prepare(office: OfficeApi, file: File): Promise<Uint8Array> {
@@ -57,10 +62,11 @@ async function prepare(office: OfficeApi, file: File): Promise<Uint8Array> {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-/** Фото, которые уйдут со следующим заданием: кнопкой, вставкой из буфера или перетаскиванием. */
+/** Фото, видео и музыка, которые уйдут со следующим заданием: кнопкой, вставкой из буфера или перетаскиванием. */
 export class Attach {
   names: string[] = [];
-  /** Сколько фото ещё готовится: раньше времени задание не отправляем. */
+  media: Media[] = [];
+  /** Сколько файлов ещё готовится: раньше времени задание не отправляем. */
   loading = 0;
   readonly #office: OfficeApi;
   readonly #say: (problem?: string) => void;
@@ -85,6 +91,14 @@ export class Attach {
   async #add(files: File[]) {
     let problem = '';
     for (const file of files) {
+      if (isMedia(file)) {
+        if (this.media.length + this.loading >= MAX) { problem = `К заданию можно приложить не больше ${MAX} видео и музыки.`; break; }
+        this.loading++; this.#say();
+        const added = await this.#office.addMedia(file).catch(() => ({ error: 'Не получилось.' }));
+        if ('error' in added) problem = `Файл «${file.name}» не приложен. ${added.error}`; else this.media.push(added);
+        this.loading--; this.#draw();
+        continue;
+      }
       if (this.names.length + this.loading >= MAX) { problem = `К заданию можно приложить не больше ${MAX} фото.`; break; }
       this.loading++; this.#say();
       try { this.names.push(await this.#office.addPhoto(await prepare(this.#office, file))); }
@@ -95,10 +109,15 @@ export class Attach {
     this.#say(problem || undefined);
   }
   /** Забрать для отправки. */
-  take() { const names = this.names; this.names = []; this.#draw(); return names; }
+  take() { const taken = { photos: this.names, media: this.media }; this.names = []; this.media = []; this.#draw(); return taken; }
+  /** Имена всего приложенного, но не отправленного. */
+  held() { return [...this.names, ...this.media.map((m) => m.name)]; }
   #draw() {
-    $('photos').hidden = !this.names.length;
+    $('photos').hidden = !this.names.length && !this.media.length;
+    // Иначе в невысоком окне приложенное прячется под полосой с кнопкой.
+    if (!$('photos').hidden) requestAnimationFrame(() => $('photos').scrollIntoView({ block: 'nearest' }));
     $('photos').replaceChildren(...this.names.map((name) => el('div', { className: 'pic' }, ...gallery(this.#office, [name], 'Фото к заданию', true),
-      el('button', { type: 'button', className: 'drop1', textContent: '×', ariaLabel: 'Убрать фото', onclick: () => { this.names = this.names.filter((n) => n !== name); this.#draw(); this.#say(); } }))));
+      el('button', { type: 'button', className: 'drop1', textContent: '×', ariaLabel: 'Убрать фото', onclick: () => { this.names = this.names.filter((n) => n !== name); this.#draw(); this.#say(); } }))),
+    ...this.media.map((m) => mediaChip(m, el('button', { type: 'button', textContent: '×', ariaLabel: `Убрать ${m.title}`, onclick: () => { this.media = this.media.filter((x) => x !== m); this.#draw(); this.#say(); } }))));
   }
 }

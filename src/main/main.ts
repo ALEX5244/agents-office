@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, session, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, protocol, safeStorage, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -19,6 +19,8 @@ import { checkFolder } from './folder.ts';
 import { FORGOTTEN, History, nativeSession, withMemory } from './history.ts';
 import { gitProblem } from './git.ts';
 import { cleanMe } from '../shared/me.ts';
+import { MediaStore } from './media.ts';
+import { mediaNote, montageRules, readMontage, type Material, type Media } from '../shared/montage.ts';
 import { photoType, Photos } from './photos.ts';
 import { safeUrl } from '../shared/links.ts';
 import { isModelId, SettingsStore } from './settings.ts';
@@ -40,8 +42,23 @@ let history: History;
 let keys: Keys;
 let tools: Tools;
 let photos: Photos;
+let media: MediaStore;
 /** Фото, на которые ещё ссылаются задания. */
 const usedPhotos = () => history.list().flatMap((e) => [...(e.photos ?? []), ...(e.images ?? [])]);
+const usedMedia = () => history.list().flatMap((e) => [...(e.media ?? []).map((m) => m.name), ...(e.video ? [e.video] : [])]);
+/** Всё, что было приложено в этом разговоре. Номера не меняются, когда разговор продолжается. */
+function materials(talk: HistoryEntry[], q: RunRequest): Material[] {
+  const list: Material[] = [], count = { фото: 0, видео: 0, музыка: 0 };
+  const add = (now: boolean, e: { photos?: string[]; images?: string[]; media?: Media[] }) => {
+    for (const m of e.media ?? []) { const word = m.kind === 'video' ? 'видео' : 'музыка'; if (media.path(m.name)) list.push({ label: `${word} ${++count[word]}`, note: mediaNote(m), media: m }); }
+    for (const photo of e.photos ?? []) list.push({ label: `фото ${++count.фото}`, note: now ? 'приложено к этому заданию' : 'приложено раньше', photo });
+    for (const photo of e.images ?? []) list.push({ label: `фото ${++count.фото}`, note: 'картинка из твоего прошлого ответа', photo });
+  };
+  for (const e of talk) add(false, e);
+  add(true, { photos: q.photos, media: (q.media ?? []).flatMap((n) => media.info(n) ?? []) });
+  return list;
+}
+const ABOUT_VIDEO = /видео|ролик|монтаж|монтир|клип|слайд|reels|рилс|shorts|шортс/i;
 /** Большую картинку программы не примут: отдаём агенту уменьшенную копию. */
 function forAgent(name: string): string[] {
   const path = photos.path(name);
@@ -186,6 +203,26 @@ function registerApi() {
     const to = await dialog.showSaveDialog(win!, { title: 'Сохранить картинку', buttonLabel: 'Сохранить', defaultPath: join(app.getPath('downloads'), `Картинка.${path.split('.').pop()}`) });
     if (!to.canceled && to.filePath) photos.copyTo(String(name), to.filePath);
   });
+  handle('add-media', async (path) => {
+    if (typeof path !== 'string' || !path) return { error: 'Файл не найден.' };
+    try { return await media.add(path); } catch (error) { return { error: (error as Error).message }; }
+  });
+  handle('make-video', async (entryId) => {
+    const id = String(entryId), plan = history.find(id)?.montage;
+    if (!plan || quitting) return { error: 'План монтажа не найден.' };
+    try {
+      const made = await media.make(plan, (name) => photos.path(name), (share) => { if (win && !win.isDestroyed()) win.webContents.send('video-progress', id, share); });
+      if (!made) return {};
+      if (!history.finish(id, { video: made.name })) { media.drop(made.name); return { error: 'Это задание уже удалено из истории.' }; }
+      return { video: made.name };
+    } catch (error) { return { error: (error as Error).message }; }
+  });
+  handle('stop-video', () => media.stop());
+  handle('save-video', async (name) => {
+    if (!media.path(name)) return;
+    const to = await dialog.showSaveDialog(win!, { title: 'Сохранить ролик', buttonLabel: 'Сохранить', defaultPath: join(app.getPath('videos'), 'Ролик.mp4') });
+    if (!to.canceled && to.filePath) media.copyTo(String(name), to.filePath);
+  });
   handle('set-theme', (theme) => {
     if (!isTheme(theme)) return;
     settings.data.theme = theme;
@@ -252,7 +289,7 @@ function registerApi() {
     const chosen = Array.isArray(ids) ? new Set(ids.map(String)) : null;
     // Пока о правках нет решения, запись нужна.
     history.remove((e) => changes.waiting(e.changeId) || !!(chosen && !chosen.has(e.id)));
-    if (!busy()) photos.keep([...usedPhotos(), ...held]);
+    if (!busy() && !media.busy) { photos.keep([...usedPhotos(), ...held]); media.keep([...usedMedia(), ...held]); }
     return history.list();
   });
 
@@ -280,11 +317,15 @@ function registerApi() {
     history.start({
       id: runId, group: q.group, mode: q.mode, step: q.step, steps: q.steps, thread: talk.length ? q.thread! : runId,
       agent: id, task: q.text, project: checked.dir, at: started, edit: q.edit, status: 'running', answer: '', model: q.model, seconds: 0, ...(q.photos?.length ? { photos: q.photos } : {}),
+      ...(q.media?.length ? { media: q.media.flatMap((n) => media.info(n) ?? []) } : {}),
     });
     // Правки этого разговора ещё ждут решения: продолжаем с них, чтобы агент видел свою прошлую работу.
     const before = talk.at(-1)?.changeId;
     const after = q.after ?? (q.edit && changes.waiting(before) ? before : undefined);
-    const text = q.extra ? `${q.text}\n\n${q.extra}` : q.text;
+    const things = materials(talk, q);
+    // О монтаже говорим агенту, только когда он нужен: лишний текст тратит лимиты.
+    const montage = things.length > 0 && (!!q.media?.length || talk.some((e) => e.montage || e.media) || ABOUT_VIDEO.test(q.text));
+    const text = [q.text, q.extra, montage ? montageRules(things) : ''].filter(Boolean).join('\n\n');
     let sessionId = nativeSession(talk, q.edit);
     let mine: ToolServer[] = [], without = '', withPhotos = false;
     let copy: Copy | undefined;
@@ -321,6 +362,10 @@ function registerApi() {
         const made = adapter.pictures && last.sessionId && isKey(last.sessionId) ? photos.adopt(adapter.pictures(homedir(), last.sessionId, started)) : [];
         const lost = mine.length > 0 || (withPhotos && !!adapter.photosBreakSession);
         last = { ...last, refused: job.refused, ...(made.length ? { images: made } : {}), ...(lost ? { sessionId: undefined } : {}) };
+      }
+      if (last.type === 'done' && montage) {
+        const { text: said, montage: plan, problem } = readMontage(last.text, things);
+        last = { ...last, text: problem ? `${said}\n\nПлан монтажа не подошёл: ${problem}. Продолжи разговор и попроси это исправить.`.trim() : said || 'План готов.', ...(plan ? { montage: plan } : {}) };
       }
       if (last.type === 'error') last = { ...last, message: explain(id, last.message) };
       if (copy) last = await settle(copy, last, after);
@@ -383,6 +428,7 @@ function checkRequest(value: unknown): RunRequest {
   if (typeof q.edit !== 'boolean' || (q.after !== undefined && (!q.edit || !isKey(q.after)))) throw new Error('Неверный номер правок');
   if (!['own', 'all', 'chain'].includes(q.mode) || !isKey(q.group) || !Number.isInteger(q.step) || !Number.isInteger(q.steps)) throw new Error('Неверный режим');
   if (q.photos !== undefined && (!Array.isArray(q.photos) || q.photos.length > 10 || !q.photos.every((name) => photos.path(name)))) throw new Error('Неверное фото');
+  if (q.media !== undefined && (!Array.isArray(q.media) || q.media.length > 5 || !q.media.every((name) => media.info(name)))) throw new Error('Неверное видео');
   if (q.thread !== undefined && !isKey(q.thread)) throw new Error('Неверный номер разговора');
   return q;
 }
@@ -391,7 +437,7 @@ function outcome(last: AgentEvent): Partial<HistoryEntry> {
   if (last.type === 'error') return { status: 'error', answer: last.message };
   if (last.type !== 'done') return { status: 'stopped', answer: 'Остановлено: ты нажал «Стоп».' };
   return {
-    status: 'done', answer: last.text, ...(last.model ? { model: last.model } : {}), sessionId: last.sessionId, denied: last.denied, ...(last.images ? { images: last.images } : {}), refused: last.refused, note: last.note,
+    status: 'done', answer: last.text, ...(last.model ? { model: last.model } : {}), sessionId: last.sessionId, denied: last.denied, ...(last.images ? { images: last.images } : {}), ...(last.montage ? { montage: last.montage } : {}), refused: last.refused, note: last.note,
     changeId: last.changes?.id, files: last.changes?.files.map(({ path, status, added, removed }) => ({ path, status, added, removed })),
   };
 }
@@ -484,6 +530,8 @@ app.on('before-quit', (event) => {
 app.on('window-all-closed', () => app.quit());
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => app.quit());
 
+// Свой адрес только для показа роликов: по нему видны лишь файлы из хранилища приложения.
+protocol.registerSchemesAsPrivileged([{ scheme: 'office-media', privileges: { standard: true, secure: true, stream: true } }]);
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (win?.isMinimized()) win.restore(); win?.focus(); });
@@ -494,6 +542,9 @@ else {
     tools = new Tools({ dir: app.getPath('userData'), home: homedir(), vault: safeStorage, env: () => agentEnv(process.env), program: (id) => programPath(adapters[id]) });
     history = new History(join(app.getPath('userData'), 'history.json'));
     photos = new Photos(join(app.getPath('userData'), 'photos'));
+    media = new MediaStore(join(app.getPath('userData'), 'media'), join(__dirname, 'montage'), () => agentEnv(process.env));
+    media.keep(usedMedia());
+    protocol.handle('office-media', (request) => media.respond(request));
     photos.keep(usedPhotos()); // прикреплённое, но не отправленное до выхода
     session.defaultSession.setPermissionRequestHandler((_wc, _permission, allow) => allow(false));
     registerApi();

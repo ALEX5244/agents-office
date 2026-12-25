@@ -40,6 +40,7 @@ if (signId) {
   // Подпись Developer ID: изнутри наружу, с защитой времени выполнения. Без неё Apple не примет приложение на проверку.
   const frameworks = inside('Frameworks');
   const nested = run('find', frameworks, '(', '-name', '*.dylib', '-o', '-name', 'chrome_crashpad_handler', '-o', '-name', 'ShipIt', '-o', '-name', '*.framework', '-o', '-name', '*.app', ')', '-not', '-type', 'l').trim().split('\n').sort((a, b) => b.length - a.length);
+  nested.unshift(inside('Resources', 'app', 'dist', 'montage'));
   for (const item of [...nested, out]) run('codesign', '--force', '--sign', signId, '--timestamp', '--options', 'runtime', ...(item.endsWith('.app') ? ['--entitlements', 'assets/entitlements.plist'] : []), item);
 } else run('codesign', '--force', '--deep', '--sign', '-', out);
 run('codesign', '--verify', '--deep', '--strict', out);

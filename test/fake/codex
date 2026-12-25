@@ -68,6 +68,6 @@ process.stdin.on('data', (chunk) => { text += chunk; }).on('end', () => {
   }
   out({ type: 'item.completed', item: { type: 'agent_message', text: 'Сейчас посмотрю', phase: 'commentary' } });
   out({ type: 'item.completed', item: { type: 'command_execution', command: 'x', aggregated_output: 'Command denied by sandbox', exit_code: 1, status: 'failed' } });
-  out({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify({ text, args, env: Object.keys(process.env) }), phase: 'final_answer' } });
+  out({ type: 'item.completed', item: { type: 'agent_message', text: common.plan(text) || JSON.stringify({ text, args, env: Object.keys(process.env) }), phase: 'final_answer' } });
   out({ type: 'turn.completed', usage: {} });
 });

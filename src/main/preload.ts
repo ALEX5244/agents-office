@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AgentEvent, AgentId, OfficeApi } from '../shared/types.ts';
 
 const api: OfficeApi = {
@@ -24,6 +24,12 @@ const api: OfficeApi = {
   convertPhoto: (data) => ipcRenderer.invoke('convert-photo', data),
   photo: (name) => ipcRenderer.invoke('photo', name),
   savePhoto: (name) => ipcRenderer.invoke('save-photo', name),
+  // Окно передаёт сам файл, который выбрал человек, а не путь: придумать путь к чужому файлу оно не может.
+  addMedia: (file) => ipcRenderer.invoke('add-media', webUtils.getPathForFile(file)),
+  makeVideo: (entryId) => ipcRenderer.invoke('make-video', entryId),
+  stopVideo: () => ipcRenderer.invoke('stop-video'),
+  onVideo: (handler) => { ipcRenderer.on('video-progress', (_e, entryId: string, share: number) => handler(entryId, share)); },
+  saveVideo: (name) => ipcRenderer.invoke('save-video', name),
   setTheme: (theme) => ipcRenderer.invoke('set-theme', theme),
   setMe: (me) => ipcRenderer.invoke('set-me', me),
   onInstall: (handler) => { ipcRenderer.on('install-text', (_e, id: AgentId, text: string) => handler(id, text)); },

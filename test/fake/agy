@@ -62,5 +62,5 @@ process.stdin.on('data', (chunk) => { input += chunk; }).on('end', () => {
   if (text.includes('ЛИМИТ')) { result({ status: 'ERROR', error: 'RESOURCE_EXHAUSTED: quota exceeded' }); process.exitCode = 1; return; }
   out({ event: 'step_update', step_update: { state: 'ACTIVE', step_type: 'tool', tool_name: 'read_file', tool_info: { parameters: { Path: '/x/index.html' } } } });
   out({ event: 'step_update', step_update: { state: 'DONE', step_type: 'agent_response', text_delta: 'ok' } });
-  result({ response: JSON.stringify({ text, args, env: Object.keys(process.env) }) });
+  result({ response: common.plan(text) || JSON.stringify({ text, args, env: Object.keys(process.env) }) });
 });

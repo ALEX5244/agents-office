@@ -40,7 +40,7 @@ try {
   const want = ['Как открыть.txt', `${NAME}.app`, 'Программы'].map((n) => n.normalize('NFC')).sort();
   if (top.join() !== want.join()) found.push(`лишнее в образе: ${top.join(', ')}`);
   const ours = readdirSync(join(inside, 'Resources/app'), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name);
-  for (const name of ours) if (!/^(package\.json|index\.html|(main|preload|app|check-server)\.js|(app|style)\.css|rubik-.*\.woff2)$/.test(name)) found.push(`неожиданный файл: ${name}`);
+  for (const name of ours) if (!/^(package\.json|index\.html|montage|(main|preload|app|check-server)\.js|(app|style)\.css|rubik-.*\.woff2)$/.test(name)) found.push(`неожиданный файл: ${name}`);
   let mail = ''; try { mail = run('git', 'config', 'user.email').trim(); } catch { /* почта не задана */ }
   // Имя пользователя, домашняя папка, почта, ключи: по всем файлам, включая двоичные.
   const secrets = [userInfo().username, homedir(), mail].filter((s) => s.length > 3);

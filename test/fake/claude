@@ -59,7 +59,7 @@ process.stdin.on('data', (chunk) => { text += chunk; }).on('end', async () => {
     out({ type: 'result', subtype: 'success', is_error: false, result, session_id, permission_denials: answer.behavior === 'allow' ? [] : [{}] });
     return;
   }
-  const result = text.includes('HTML') ? '<img src=x onerror="document.title=1"><b>жирный</b>' : text.includes('ССЫЛКА') ? 'Смотри https://example.com/a?b=1. И shop.ru/x, а index.html нет.' : JSON.stringify({ text, images, args, cwd: process.cwd(), env: Object.keys(process.env) });
+  const result = common.plan(text) ? common.plan(text) : text.includes('HTML') ? '<img src=x onerror="document.title=1"><b>жирный</b>' : text.includes('ССЫЛКА') ? 'Смотри https://example.com/a?b=1. И shop.ru/x, а index.html нет.' : JSON.stringify({ text, images, args, cwd: process.cwd(), env: Object.keys(process.env) });
   out({ type: 'assistant', message: { content: [{ type: 'text', text: result }] } });
   out({ type: 'result', subtype: 'success', is_error: false, result, session_id, permission_denials: [] });
 });
