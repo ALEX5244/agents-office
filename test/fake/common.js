@@ -6,6 +6,11 @@ exports.edit = (text, name) => {
   if (title) fs.writeFileSync('index.html', fs.readFileSync('index.html', 'utf8').replace(/<h1>.*<\/h1>/, `<h1>${title}-${name}</h1>`));
   if (text.includes('ДОБАВЬ')) fs.appendFileSync('цепочка.txt', `${name}\n`);
 };
+exports.picture = (text, dir) => {
+  if (!text.includes('НАРИСУЙ') || !process.env.HOME.includes('office')) return;
+  const to = path.join(process.env.HOME, dir); fs.mkdirSync(to, { recursive: true });
+  fs.writeFileSync(path.join(to, 'pic.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64'));
+};
 exports.command = (text) => /КОМАНДА=(.+)/.exec(text)?.[1];
 exports.shell = (command) => execFileSync('/bin/sh', ['-c', command], { encoding: 'utf8' });
 exports.lines = (onValue) => {

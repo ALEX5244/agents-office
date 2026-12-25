@@ -119,11 +119,12 @@ test('пути: ссылки и «..» не выводят из копии', () 
 test('Claude: команды доступны только вместе с вопросами и защитой', () => {
   const tools = (a: string[]) => a[a.indexOf('--tools') + 1];
   assert.equal(tools(claudeArgs({ edit: true })), 'Read,Glob,Grep,Edit,Write');
-  assert.equal(tools(claudeArgs({}, '{}')), 'Read,Glob,Grep');
+  assert.equal(tools(claudeArgs({}, '{}')), 'Read,Glob,Grep,WebSearch,WebFetch');
   const args = claudeArgs({ edit: true, forbidden: '/проект' }, '{}');
-  assert.equal(tools(args), 'Read,Glob,Grep,Edit,Write,Bash');
+  assert.equal(tools(args), 'Read,Glob,Grep,Edit,Write,Bash,WebSearch,WebFetch');
+  assert.ok(!args.includes('--allowedTools')); // при правках о поиске спрашиваем
   const s = JSON.parse(args[args.indexOf('--settings') + 1]!);
-  assert.deepEqual([s.permissions.ask, s.sandbox.enabled, s.sandbox.failIfUnavailable, s.sandbox.autoAllowBashIfSandboxed, s.sandbox.allowUnsandboxedCommands, s.sandbox.filesystem.denyWrite], [['Bash'], true, true, false, false, ['/проект']]);
+  assert.deepEqual([s.permissions.ask, s.sandbox.enabled, s.sandbox.failIfUnavailable, s.sandbox.autoAllowBashIfSandboxed, s.sandbox.allowUnsandboxedCommands, s.sandbox.filesystem.denyWrite], [['Bash', 'WebSearch', 'WebFetch'], true, true, false, false, ['/проект']]);
 });
 test('сервер вопросов не отвечает без ключа', async () => {
   const s = await askServer(async () => ({ behavior: 'allow' }));

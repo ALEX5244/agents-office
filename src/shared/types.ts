@@ -36,7 +36,7 @@ export type AgentEvent =
   /** Агент ждёт решения человека. text: точная команда или запрос. */
   | { type: 'ask'; askId: string; kind: 'command' | 'search' | 'tool'; text: string }
   | { type: 'done'; text: string; model?: string; sessionId?: string; denied: number; /** Сколько раз человек ответил «Нет». */ refused?: number; changes?: ChangeSet; note?: string; entry?: HistoryEntry;
-    /** Прежние правки, которые вошли в эти. */ replaced?: string }
+    /** Прежние правки, которые вошли в эти. */ replaced?: string; images?: string[] }
   | { type: 'error'; message: string; entry?: HistoryEntry }
   | { type: 'stopped'; entry?: HistoryEntry };
 
@@ -52,6 +52,8 @@ export interface HistoryEntry {
   agent: AgentId; task: string; project: string; at: number; edit: boolean;
   status: 'running' | 'done' | 'error' | 'stopped';
   answer: string; model: string; seconds: number;
+  /** Фото к заданию и картинки, созданные агентом: имена в хранилище приложения. */
+  photos?: string[]; images?: string[];
   sessionId?: string; denied?: number; refused?: number; note?: string;
   files?: Pick<ChangedFile, 'path' | 'status' | 'added' | 'removed'>[];
   changeId?: string; decision?: Decision;
@@ -65,6 +67,7 @@ export interface RunRequest {
   mode: Mode; group: string; step: number; steps: number;
   /** Продолжить этот разговор. */
   thread?: string;
+  photos?: string[];
 }
 
 export interface ChangedFile { path: string; status: 'added' | 'modified' | 'deleted'; added: number; removed: number; patch: string }
@@ -116,6 +119,13 @@ export interface OfficeApi {
   finishSetup(): Promise<void>;
   setMe(me: Me): Promise<void>;
   setTheme(theme: Theme): Promise<void>;
+  openLink(url: string): Promise<void>;
+  /** Сохраняет фото у приложения и возвращает его имя. */
+  addPhoto(data: Uint8Array): Promise<string>;
+  /** Переводит HEIC и другие форматы, которых не понимает окно, в JPEG. */
+  convertPhoto(data: Uint8Array): Promise<Uint8Array>;
+  photo(name: string): Promise<{ data: Uint8Array; type: string } | null>;
+  savePhoto(name: string): Promise<void>;
   onInstall(handler: (id: AgentId, text: string) => void): void;
   checkAgent(id: AgentId): Promise<AgentInfo>;
   chooseProgram(id: AgentId): Promise<AgentInfo>;
@@ -127,7 +137,7 @@ export interface OfficeApi {
   /** Перейти в папку, о которой было задание из истории. */
   openProject(entryId: string): Promise<FolderResult>;
   /** Убрать записи из истории. Без списка: все. Записи с нерешёнными правками остаются. */
-  forget(entryIds?: string[]): Promise<HistoryEntry[]>;
+  forget(entryIds?: string[], /** Прикреплённые, но не отправленные фото: их не удалять. */ draft?: string[]): Promise<HistoryEntry[]>;
   answer(runId: string, askId: string, allow: boolean): Promise<void>;
   editStatus(): Promise<EditStatus>;
   initGit(): Promise<ChangeResult>;

@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { AgentEvent } from '../../shared/types.ts';
-import { commonProblem, launch, otherProblem, rules, toolQuestion, type AgentAdapter, type Reader, type StartOptions, type ToolServer } from './adapter.ts';
+import { commonProblem, freeSearch, launch, otherProblem, rules, toolQuestion, type AgentAdapter, type Reader, type StartOptions, type ToolServer } from './adapter.ts';
+import { freshPictures, photoType } from '../photos.ts';
 import { inside } from './codex.ts';
 import { capture, type ProcessResult } from './process.ts';
 import { converse, prepared, Rpc } from './rpc.ts';
@@ -24,7 +25,7 @@ export function geminiArgs(o: Pick<StartOptions, 'model' | 'sessionId' | 'edit' 
     ...(o.sessionId ? ['--conversation', o.sessionId] : []),
   ];
 }
-export const geminiInput = (text: string, edit?: boolean) => `${JSON.stringify({ event: 'user', message: { content: `${rules(edit)}\n\nЗадание: ${text}` } })}\n`;
+export const geminiInput = (text: string, edit?: boolean) => `${JSON.stringify({ event: 'user', message: { content: `${rules('gemini', edit)}\n\nЗадание: ${text}` } })}\n`;
 
 interface Step { state?: string; step_type?: string; tool_name?: string; text_delta?: string; tool_info?: { parameters?: Record<string, unknown>; error?: { message?: string } } }
 interface Result { status?: string; response?: string; error?: string; conversation_id?: string; denied_actions?: unknown[] }
@@ -40,6 +41,8 @@ function describe(step: Step): string {
     case 'grep_search': return 'Ищу в файлах';
     case 'call_mcp_tool': return 'Обращаюсь к инструменту';
     case 'search_web': return 'Ищу в интернете';
+    case 'read_url_content': return 'Читаю сайт';
+    case 'generate_image': return 'Рисую';
     default: return 'Работаю';
   }
 }
@@ -92,7 +95,8 @@ export function geminiDecision(call: ToolCall, cwd: string, o: Pick<StartOptions
   if (!o.edit && (call.name === 'run_command' || call.kind === 'edit')) return 'deny';
   // BypassSandbox: просьба выполнить команду вне защиты, то есть за пределами копии.
   if (call.name === 'run_command') return call.args?.BypassSandbox || typeof call.args?.CommandLine !== 'string' ? 'deny' : 'ask';
-  if (call.name === 'search_web') return 'ask';
+  if (call.name === 'search_web' || call.name === 'read_url_content') return freeSearch(o) ? 'allow' : 'ask';
+  if (call.name === 'generate_image') return 'allow'; // картинка сохраняется у самой программы, не в проекте
   if (['read', 'edit'].includes(call.kind ?? '')) {
     const paths = [call.args?.Path, ...(call.locations ?? []).map((l) => l.path)].filter((p): p is string => typeof p === 'string');
     return paths.length && paths.every((path) => inside(cwd, path) || (call.kind === 'read' && !!o.home
@@ -137,8 +141,8 @@ function geminiSession(o: StartOptions, ask: NonNullable<StartOptions['ask']>, o
       if (method !== 'session/request_permission') throw new Error('Приложение этого не разрешает');
       const call: ToolCall = p.toolCall ?? {};
       const decision = geminiDecision(call, o.cwd, { edit: o.edit, tools: o.tools, home: o.env.HOME });
-      const yes = decision === 'allow' || (decision === 'ask' && await ask(call.name === 'call_mcp_tool' ? toolQuestion(String(call.args?.ServerName), String(call.args?.ToolName), call.args?.Arguments) : call.name === 'search_web'
-        ? { kind: 'search', text: String(call.args?.query ?? call.args?.Query ?? JSON.stringify(call.args ?? {})) } : { kind: 'command', text: String(call.args?.CommandLine) }));
+      const yes = decision === 'allow' || (decision === 'ask' && await ask(call.name === 'call_mcp_tool' ? toolQuestion(String(call.args?.ServerName), String(call.args?.ToolName), call.args?.Arguments) : ['search_web', 'read_url_content'].includes(String(call.name))
+        ? { kind: 'search', text: String(call.args?.query ?? call.args?.Query ?? call.args?.Url ?? JSON.stringify(call.args ?? {})) } : { kind: 'command', text: String(call.args?.CommandLine) }));
       if (decision === 'ask' && !yes) no = true;
       if (yes) asked.add(String(call.toolCallId)); else refused.add(String(call.toolCallId));
       const option = p.options?.find((x: any) => x.kind === (yes ? 'allow_once' : 'reject_once')); // «всегда» не выбираем никогда
@@ -162,7 +166,8 @@ function geminiSession(o: StartOptions, ask: NonNullable<StartOptions['ask']>, o
       await rpc.call('session/set_mode', { sessionId, modeId: o.edit ? 'accept-edits' : 'default' });
       if (o.model) await rpc.call('session/set_model', { sessionId, modelId: o.model });
       status('Думаю');
-      const end = await rpc.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: `${rules(o.edit, o.tools)}${o.edit ? ` ${HOW}` : ''}\n\nЗадание: ${o.text}` }] });
+      const end = await rpc.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: `${rules('gemini', o.edit, o.tools)}${o.edit ? ` ${HOW}` : ''}\n\nЗадание: ${o.text}` },
+        ...(o.photos ?? []).map((path) => ({ type: 'image', mimeType: photoType(path), data: readFileSync(path).toString('base64') }))] });
       if (unasked) throw new Error(''); // программа успела закончить раньше, чем её остановили
       if (end.stopReason !== 'end_turn') throw new Error(`работа прервана (${end.stopReason})`);
       // После отказа agy часто просто останавливается. Это решение человека, а не поломка.
@@ -178,6 +183,8 @@ function geminiSession(o: StartOptions, ask: NonNullable<StartOptions['ask']>, o
 export const gemini: AgentAdapter = {
   id: 'gemini',
   program: 'agy',
+  photosBreakSession: true,
+  pictures: (home, sessionId, since) => freshPictures(join(home, '.gemini/antigravity-cli/brain', sessionId), since),
 
   async check(file, env, cwd) {
     const version = await capture({ file, args: ['--version'], cwd, env });
@@ -204,7 +211,8 @@ export const gemini: AgentAdapter = {
 
   start(o, onEvent) {
     const { ask } = o;
-    if (ask && (o.edit || o.tools?.length)) {
+    // Обычный режим agy принимает только текст, фото понимает режим с вопросами.
+    if (ask && (o.edit || o.tools?.length || o.photos?.length)) {
       return prepared('Gemini', async () => {
         const unsafe = geminiSettingsProblem(o.env.HOME ?? '');
         if (unsafe) throw new Error(unsafe);

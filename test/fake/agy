@@ -39,7 +39,7 @@ function acp() {
       return end(result);
     }
     const command = common.command(text);
-    if (!command) return end(JSON.stringify({ text, args, model }));
+    if (!command) return end(JSON.stringify({ text, args, model, images: m.params.prompt.filter((x) => x.type === 'image' && x.data).length }));
     const toolCall = { toolCallId: 't1', name: 'run_command', kind: 'execute', args: { CommandLine: command, BypassSandbox: text.includes('ПОБЕГ') } };
     update({ sessionUpdate: 'tool_call', ...toolCall });
     if (text.includes('МОЛЧА')) { update({ sessionUpdate: 'tool_call_update', ...toolCall, status: 'completed' }); return; }

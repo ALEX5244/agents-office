@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, relative } from 'node:path';
 import type { AgentEvent } from '../../shared/types.ts';
 import { commonProblem, launch, otherProblem, rules, toolQuestion, type AgentAdapter, type Reader, type StartOptions, type ToolServer } from './adapter.ts';
 import { isPlainCall } from './codex-call.ts';
+import { freshPictures } from '../photos.ts';
 import { capture, type ProcessResult } from './process.ts';
 import { converse, prepared, Rpc } from './rpc.ts';
 
@@ -18,14 +19,15 @@ const files = (program: string, o: Pick<StartOptions, 'edit' | 'forbidden'>) => 
 // Проверено на codex 0.180.0: `codex exec --help`, learn.chatgpt.com/docs/permissions и пробные запуски.
 // Обычный `--sandbox read-only` запрещает запись, но разрешает читать весь диск. Поэтому задаём свой профиль:
 // читать можно рабочую папку, системный минимум и сам файл программы. Записи и сети у команд нет.
-export function codexArgs(program: string, o: Pick<StartOptions, 'model' | 'sessionId' | 'edit' | 'forbidden'>): string[] {
+export function codexArgs(program: string, o: Pick<StartOptions, 'model' | 'sessionId' | 'edit' | 'forbidden' | 'photos'>): string[] {
   return [
     'exec', ...(o.sessionId ? ['resume'] : []),
+    ...(o.photos ?? []).map((path) => `--image=${path}`), // фото читает сама программа, команды агента их папку не видят
     '--json', '--skip-git-repo-check',
     '--ignore-user-config', '--ignore-rules', // личные MCP-серверы и правила пользователя сюда не попадают
     '-c', 'default_permissions="office-read"',
     '-c', `permissions.office-read.filesystem=${files(program, o)}`,
-    '-c', `developer_instructions=${JSON.stringify(rules(o.edit))}`,
+    '-c', `developer_instructions=${JSON.stringify(rules('codex', o.edit))}`,
     ...(o.model ? ['--model', o.model] : []),
     ...(o.sessionId ? [o.sessionId] : []),
     '-', // задание читается из stdin
@@ -83,7 +85,7 @@ export class CodexReader implements Reader {
 
 // Режим с вопросами. Проверено на codex 0.180.0: `codex app-server --help`, generate-ts,
 // learn.chatgpt.com/docs/app-server и пробные запуски. `codex exec` спрашивать не умеет: сразу отказывает.
-const OFF = ['plugins', 'apps', 'hooks', 'computer_use', 'browser_use', 'in_app_browser', 'image_generation', 'goals'];
+const OFF = ['plugins', 'apps', 'hooks', 'computer_use', 'browser_use', 'in_app_browser', 'goals'];
 interface McpServer { name: string; transport?: { type?: string } }
 const toml = (value: unknown) => JSON.stringify(value).replaceAll('\u007f', '\\u007F'); // строки и списки строк в TOML выглядят так же
 /** Включённый инструмент: ключ берётся из окружения, о каждом вызове обязательно спросить. */
@@ -202,14 +204,14 @@ function codexSession(o: StartOptions, ask: NonNullable<StartOptions['ask']>, on
     await rpc.call('initialize', { clientInfo: { name: 'office_agents', title: 'Офис агентов', version: '0.1.0' }, capabilities: { experimentalApi: true, requestAttestation: false } });
     rpc.notify('initialized');
     const started = await rpc.call('thread/start', {
-      cwd: o.cwd, approvalPolicy: 'untrusted', approvalsReviewer: 'user', experimentalRawEvents: true, developerInstructions: rules(o.edit, o.tools),
+      cwd: o.cwd, approvalPolicy: 'untrusted', approvalsReviewer: 'user', experimentalRawEvents: true, developerInstructions: rules('codex', o.edit, o.tools),
       ...(o.model ? { model: o.model } : {}),
     });
     // Личные настройки могли бы отдать вопросы автоматическому проверяющему. Проверяем, что ответит именно человек.
     if (started.approvalPolicy !== 'untrusted' || started.approvalsReviewer !== 'user' || started.activePermissionProfile?.id !== profile(o)) {
       throw new Error('эта версия Codex не подтвердила, что будет спрашивать разрешение, поэтому задание не запущено');
     }
-    await rpc.call('turn/start', { threadId: started.thread.id, input: [{ type: 'text', text: o.text, text_elements: [] }] });
+    await rpc.call('turn/start', { threadId: started.thread.id, input: [{ type: 'text', text: o.text, text_elements: [] }, ...(o.photos ?? []).map((path) => ({ type: 'localImage', path }))] });
     const turn = await rpc.until(finished);
     if (turn.status !== 'completed') throw new Error(turn.error?.message || failure || 'работа прервана');
     return { type: 'done' as const, text: (final || answer).trim() || 'Codex закончил, но ничего не написал.', model: o.model, sessionId: started.thread.id, denied };
@@ -222,6 +224,7 @@ export const codex: AgentAdapter = {
   // Проверено: ключ из этой переменной берёт только `codex exec`. app-server, нужный для правок, его не замечает.
   keyVar: 'CODEX_API_KEY',
   keyReadOnly: true,
+  pictures: (home, sessionId, since) => freshPictures(join(home, '.codex/generated_images', sessionId), since),
 
   async check(file, env, cwd) {
     const version = await capture({ file, args: ['--version'], cwd, env });

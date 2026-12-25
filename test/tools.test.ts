@@ -115,7 +115,7 @@ test('команды программ', () => {
   assert.deepEqual(addCommand('codex', { name: 'w', kind: 'http', url: 'https://e', keys: ['K'] }).args, ['mcp', 'add', 'w', '--url', 'https://e', '--bearer-token-env-var', 'K']);
   const args = serverArgs('/bin/codex', { tools: [t] }, [{ name: 'a', transport: { type: 'stdio' } }, { name: 'чужой', transport: { type: 'stdio' } }]).join(' ');
   assert.match(args, /"чужой"=\{command="\/usr\/bin\/false",enabled=false\}/); assert.match(args, /"a"=\{command="\/x y",args=\["--z","\\""\],env_vars=\["K"\],enabled=true,default_tools_approval_mode="prompt"/); assert.match(args, /default_permissions="office-read"/);
-  const read = claudeArgs({ tools: [t] }, '{}'); assert.ok(read.includes('Read,Glob,Grep') && read.includes('default')); assert.ok(read.some((a) => a.includes('"mcp__a"')));
+  const read = claudeArgs({ tools: [t] }, '{}'); assert.ok(read.includes('Read,Glob,Grep,WebSearch,WebFetch') && !read.includes('--allowedTools') && read.includes('default')); assert.ok(read.some((a) => a.includes('"mcp__a"')));
 });
 test('чтение с инструментами: разрешены только вопросы о включённом сервере', async () => {
   const o = { tools: [{ name: 'a', kind: 'stdio' as const, keys: [] }] }, yes = async () => true;

@@ -5,6 +5,7 @@ import { Boss } from './boss.ts';
 import { $, button, el } from './dom.ts';
 import { isDark, phaseNow, THEMES, type Theme } from '../shared/daytime.ts';
 import { Character, LOOKS, wait, type Look } from './office.ts';
+import { Attach, fillText, gallery } from './photos.ts';
 import { Mirror, Team } from './setup.ts';
 import { Toolbox } from './tools.ts';
 
@@ -16,7 +17,7 @@ const handlers = new Map<string, (event: AgentEvent) => void>();
 office.onEvent((runId, event) => handlers.get(runId)?.(event));
 
 interface Job {
-  text: string; model: string; edit: boolean; slot?: Slot; extra?: string; after?: string; thread?: string;
+  text: string; model: string; edit: boolean; slot?: Slot; extra?: string; after?: string; thread?: string; photos?: string[];
   /** Место в сравнении или цепочке. */
   place?: { mode: Mode; group: string; step: number; steps: number };
 }
@@ -209,7 +210,7 @@ class Desk {
     });
     let atDesk = false;
     office.run(runId, {
-      agent: this.look.id, text: job.text, model: job.model, edit: job.edit, extra: job.extra, after: job.after, thread: job.thread,
+      agent: this.look.id, text: job.text, model: job.model, edit: job.edit, extra: job.extra, after: job.after, thread: job.thread, photos: job.photos,
       ...(job.place ?? { mode: 'own', group: runId, step: 0, steps: 1 }),
     }).catch(() => handlers.get(runId)?.({ type: 'error', message: 'Приложение не смогло запустить задание.' }));
 
@@ -261,11 +262,15 @@ function resultOf(e: HistoryEntry): Result {
   ] : [e.model, baseName(e.project)];
   return { kind: e.status === 'done' || e.status === 'error' ? e.status : 'stopped', answer: e.answer, notes, refused, entry: e };
 }
-/** Ответ агента показываем только как текст: textContent не выполняет HTML. */
+/** Ответ агента: только текст и ссылки, HTML не выполняется. */
+const show = (node: HTMLElement, text: string) => fillText(node, text, (url) => void office.openLink(url));
+const answerBox = (text: string) => { const p = el('p', { className: 'answer' }); show(p, text); return p; };
+const drawn = (e?: HistoryEntry) => gallery(office, e?.images, `Картинка от ${e ? desks.get(e.agent)!.look.name : ''}`);
+const sent = (names?: string[]) => gallery(office, names, 'Фото к заданию', true);
 function addResult(look: Look, task: string, r: Result) {
   $('empty').hidden = true;
   $('out').prepend(el('li', { className: r.kind === 'error' ? 'failed' : '' }, el('b', { textContent: look.name }), el('div', {},
-    el('p', { className: 'q', textContent: task }), el('p', { className: 'answer', textContent: r.answer }),
+    el('p', { className: 'q', textContent: task }), ...sent(r.entry?.photos), answerBox(r.answer), ...drawn(r.entry),
     el('small', { textContent: r.notes.filter(Boolean).join(' · ') }), ...talkButton(r.entry), ...(r.changes ? [changeBox(r.changes)] : []))));
 }
 const talkButton = (e?: HistoryEntry) => e?.status === 'done'
@@ -304,13 +309,14 @@ function changeBox(set: ChangeSet) {
 }
 
 /** Одно задание всем: ответы рядом, каждый появляется по мере готовности. */
-function addComparison(task: string, looks: Look[]): Slot[] {
+function addComparison(task: string, looks: Look[], photos: string[]): Slot[] {
   $('empty').hidden = true;
   const columns = looks.map((look) => ({ look, answer: el('p', { className: 'answer', textContent: 'Работает…' }), notes: el('small') }));
-  $('out').prepend(el('li', { className: 'compare' }, el('p', { className: 'q', textContent: `Сравнение: ${task}` }),
+  $('out').prepend(el('li', { className: 'compare' }, el('p', { className: 'q', textContent: `Сравнение: ${task}` }), ...sent(photos),
     el('div', { className: 'cols' }, ...columns.map((c) => el('section', {}, el('b', { textContent: c.look.name }), c.answer, c.notes)))));
   return columns.map((c) => (r) => {
-    c.answer.textContent = r.answer;
+    show(c.answer, r.answer);
+    c.answer.after(...drawn(r.entry));
     c.notes.textContent = r.notes.filter(Boolean).join(' · ');
     c.answer.parentElement!.classList.toggle('failed', r.kind === 'error');
     c.notes.after(...talkButton(r.entry), ...(r.changes ? [changeBox(r.changes)] : []));
@@ -320,24 +326,26 @@ function addComparison(task: string, looks: Look[]): Slot[] {
 type Step = { agent: AgentId; text: string };
 let chains = 0;
 /** Звенья идут строго по очереди. Следующий получает ответ предыдущего, а при правках и его изменённые файлы. */
-async function runChain(steps: Step[], canEdit: boolean) {
+async function runChain(steps: Step[], canEdit: boolean, photos: string[]) {
   const parts = steps.map((step, i) => ({
     ...step, look: desks.get(step.agent)!.look, model: desks.get(step.agent)!.model,
     answer: el('p', { className: 'answer', textContent: i ? 'Ждёт предыдущего' : 'Работает…' }), notes: el('small'), box: el('section'),
   }));
   parts.forEach((p, i) => p.box.append(el('b', { textContent: `${i + 1}. ${p.look.name}` }), el('p', { className: 'step', textContent: p.text }), p.answer, p.notes));
   const verdict = el('p', { className: 'verdict', role: 'status', textContent: 'Цепочка работает.' });
-  const item = el('li', { className: 'compare' }, el('p', { className: 'q', textContent: 'По цепочке' }), el('div', { className: 'cols' }, ...parts.map((p) => p.box)), verdict);
+  const item = el('li', { className: 'compare' }, el('p', { className: 'q', textContent: 'По цепочке' }), ...sent(photos), el('div', { className: 'cols' }, ...parts.map((p) => p.box)), verdict);
   $('empty').hidden = true;
   $('out').prepend(item);
   const group = crypto.randomUUID();
   chains++; showFolder(projectDir); // папку посреди цепочки менять нельзя
-  let previous = '', changes: ChangeSet | undefined, stop = '';
+  let previous = '', changes: ChangeSet | undefined, stop = '', pictures: string[] = [];
   for (const [i, p] of parts.entries()) {
     if (stop) { p.answer.textContent = 'Не начиналось: цепочка остановлена.'; continue; }
     p.answer.textContent = 'Работает…';
-    const r = await new Promise<Result>((resolve) => { desks.get(p.agent)!.add({ text: p.text, extra: previous || undefined, edit: canEdit, slot: resolve, after: changes?.id, model: p.model, place: { mode: 'chain', group, step: i, steps: parts.length } }); });
-    p.answer.textContent = r.answer;
+    const r = await new Promise<Result>((resolve) => { desks.get(p.agent)!.add({ text: p.text, extra: previous || undefined, edit: canEdit, slot: resolve, after: changes?.id, photos: [...photos, ...pictures.slice(0, 5)], model: p.model, place: { mode: 'chain', group, step: i, steps: parts.length } }); });
+    show(p.answer, r.answer);
+    p.answer.after(...drawn(r.entry));
+    pictures = r.entry?.images ?? []; // следующий видит картинки предыдущего
     p.notes.textContent = r.notes.filter(Boolean).join(' · ');
     p.box.classList.toggle('failed', r.kind === 'error');
     p.box.append(...talkButton(r.entry));
@@ -487,6 +495,7 @@ function hint(problem?: string) {
     if (skipped.length) text += chain ? ` Цепочка не начнётся: ${troubles(skipped)}.` : ` Не получат: ${troubles(skipped)}.`;
     if (chain && jobs.length < 2) text = 'Для цепочки нужно хотя бы два задания.';
     if (!projectDir) text += ' Сначала выбери папку.';
+    text += ' Enter: отправить, Shift+Enter: новая строка.';
   }
   $('hint').textContent = problem ?? text;
   $('hint').classList.toggle('problem', !!problem);
@@ -510,12 +519,20 @@ $('pick').onclick = async () => {
   if (result.error) $('setupdir').textContent = result.error;
   hint(result.error);
 };
+const attach = new Attach(office, hint);
+// Enter отправляет, Shift+Enter переносит строку. Пока набирается слог или ударение, Enter принадлежит клавиатуре.
+input.onkeydown = (e) => {
+  if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.isComposing) return;
+  e.preventDefault();
+  if (!e.repeat) void submit();
+};
 input.oninput = () => { hint(); clearTimeout(typing); typing = setTimeout(() => { typing = undefined; mood(); }, 1500); mood(); };
 edit.onchange = () => { notice(); hint(); };
 let sending = false;
 $('f').onsubmit = (event) => { event.preventDefault(); void submit(); };
 async function submit() {
   if (sending) return;
+  if (attach.loading) return hint('Фото ещё готовится, подожди секунду.');
   const { jobs, send, skipped } = plan(), chain = mode === 'chain' && !talk;
   if (!jobs.length) { hint(chain && input.value.trim() ? 'Начни каждое задание с имени агента, например «Claude: …».' : 'Сначала напиши задание.'); return input.focus(); }
   if (chain && jobs.length < 2) return hint('Для цепочки нужно хотя бы два задания.');
@@ -530,12 +547,13 @@ async function submit() {
     catch { return hint('Не удалось проверить папку. Попробуй ещё раз.'); }
     finally { sending = input.readOnly = $<HTMLButtonElement>('go').disabled = $<HTMLButtonElement>('pick').disabled = false; showFolder(projectDir); }
   }
-  if (talk) desks.get(talk.agent)!.add({ text: send[0]!.text, edit: canEdit, thread: talk.thread });
-  else if (chain) void runChain(send, canEdit);
+  const photos = attach.take();
+  if (talk) desks.get(talk.agent)!.add({ text: send[0]!.text, edit: canEdit, thread: talk.thread, photos });
+  else if (chain) void runChain(send, canEdit, photos);
   else if (mode === 'all') {
-    const slots = addComparison(send[0]!.text, send.map((j) => desks.get(j.agent)!.look)), group = crypto.randomUUID();
-    send.forEach((job, step) => desks.get(job.agent)!.add({ text: job.text, edit: canEdit, slot: slots[step], place: { mode: 'all', group, step, steps: send.length } }));
-  } else send.forEach((job) => desks.get(job.agent)!.add({ text: job.text, edit: canEdit }));
+    const slots = addComparison(send[0]!.text, send.map((j) => desks.get(j.agent)!.look), photos), group = crypto.randomUUID();
+    send.forEach((job, step) => desks.get(job.agent)!.add({ text: job.text, edit: canEdit, photos, slot: slots[step], place: { mode: 'all', group, step, steps: send.length } }));
+  } else send.forEach((job) => desks.get(job.agent)!.add({ text: job.text, edit: canEdit, photos }));
   showTalk(null);
   edit.checked = false; // разрешение действует только на одно задание
   // Если кому-то задание не досталось, текст остаётся, чтобы его не писать заново.
@@ -567,12 +585,12 @@ function pastItem(group: HistoryEntry[]) {
       const r = resultOf(e);
       return el('section', { className: r.kind === 'error' ? 'failed' : '' }, ...(first.mode === 'own' ? [] : [el('b', { textContent: `${first.mode === 'chain' ? `${e.step + 1}. ` : ''}${name(e)}` })]),
         ...(first.mode === 'all' ? [] : [el('p', { className: 'q', textContent: e.task })]),
-        el('p', { className: 'answer', textContent: r.answer }), el('small', { textContent: r.notes.filter(Boolean).join(' · ') }),
+        ...(first.mode === 'all' ? [] : sent(e.photos)), answerBox(r.answer), ...drawn(e), el('small', { textContent: r.notes.filter(Boolean).join(' · ') }),
         ...(e.files?.length ? [el('p', { className: 'fate', textContent: `Правки${e.decision ? ` ${FATE[e.decision]}` : ''}: ${e.files.map((f) => `${f.path} (+${f.added} −${f.removed})`).join(', ')}` })] : []), ...talkButton(e));
     });
     const ask = button('Удалить из истории', () => ask.replaceWith(sure));
-    const sure = el('span', { className: 'row' }, button('Точно удалить', () => void office.forget(group.map((e) => e.id)).then(() => { past = past.filter((g) => g !== group); drawPast(); })), button('Оставить', () => sure.replaceWith(ask)));
-    body.append(...(first.mode === 'all' ? [el('p', { className: 'q', textContent: first.task })] : []), el('div', { className: 'cols' }, ...parts),
+    const sure = el('span', { className: 'row' }, button('Точно удалить', () => void office.forget(group.map((e) => e.id), attach.names).then(() => { past = past.filter((g) => g !== group); drawPast(); })), button('Оставить', () => sure.replaceWith(ask)));
+    body.append(...(first.mode === 'all' ? [el('p', { className: 'q', textContent: first.task }), ...sent(first.photos)] : []), el('div', { className: 'cols' }, ...parts),
       ...(first.mode === 'chain' && group.length < first.steps ? [el('p', { className: 'verdict problem', textContent: `Цепочка остановилась: начато шагов ${group.length} из ${first.steps}.` })] : []), el('div', { className: 'row tools' }, ask));
   };
   return el('li', { className: 'past' }, box);
@@ -589,7 +607,7 @@ search.oninput = () => { shown = 20; drawPast(); };
 $('moreold').onclick = () => { shown += 20; drawPast(); };
 $('wipe').onclick = () => { $('wipe').hidden = true; $('wipesure').hidden = false; };
 $('wipeno').onclick = () => { $('wipe').hidden = false; $('wipesure').hidden = true; };
-$('wipeyes').onclick = () => void office.forget(past.flat().map((e) => e.id)).then(() => { $('wipeno').click(); search.value = ''; setPast([]); });
+$('wipeyes').onclick = () => void office.forget(past.flat().map((e) => e.id), attach.names).then(() => { $('wipeno').click(); search.value = ''; setPast([]); });
 
 showFolder(null);
 arrange();

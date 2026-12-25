@@ -45,7 +45,7 @@ export class History {
 const FATE: Record<Decision, string> = { accepted: 'человек их принял', rejected: 'человек их отклонил, в проекте их нет', replaced: 'они вошли в следующие правки' };
 /** Прежний разговор текстом: для случаев, когда программа агента не может продолжить его сама. */
 export function withMemory(talk: HistoryEntry[], text: string): string {
-  let past = talk.map((e) => `Человек: ${e.task}\nТы: ${e.answer}${e.files?.length ? `\n(Ты менял файлы: ${e.files.map((f) => f.path).join(', ')}; ${e.decision ? FATE[e.decision] : 'человек ещё не решил, принять ли их, поэтому в проекте их пока нет'}.)` : ''}`).join('\n\n');
+  let past = talk.map((e) => `Человек: ${e.task}\nТы: ${e.answer}${e.files?.length ? `\n(Ты менял файлы: ${e.files.map((f) => f.path).join(', ')}; ${e.decision ? FATE[e.decision] : 'человек ещё не решил, принять ли их, поэтому в проекте их пока нет'}.)` : ''}${e.photos?.length || e.images?.length ? '\n(Последние фото и картинки этого разговора приложены.)' : ''}`).join('\n\n');
   if (!past) return text;
   if (past.length > MEMORY) past = `… начало пропущено\n${past.slice(-MEMORY)}`;
   return `Это продолжение нашего разговора. Вот что было раньше, для памяти:\n<<<\n${past}\n>>>\nФайлы с тех пор могли измениться, поэтому при необходимости прочитай их заново.\n\nНовое сообщение человека:\n${text}`;

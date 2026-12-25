@@ -51,7 +51,8 @@ test('спецсимволы доходят буквально, папка ве�
 });
 test('только чтение: нет опасных флагов и лишних инструментов', () => {
   const args = claudeArgs({ sessionId: 's', model: 'm' });
-  assert.equal(args[args.indexOf('--tools') + 1], 'Read,Glob,Grep');
+  assert.equal(args[args.indexOf('--tools') + 1], 'Read,Glob,Grep,WebSearch,WebFetch');
+  assert.equal(args[args.indexOf('--allowedTools') + 1], 'WebSearch,WebFetch'); // только поиск, больше ничего без вопросов
   assert.ok(args.includes('--restricted'));
   assert.equal(args[args.indexOf('--permission-mode') + 1], 'dontAsk');
   assert.ok(!args.some((a) => /dangerously|bypass/i.test(a)));

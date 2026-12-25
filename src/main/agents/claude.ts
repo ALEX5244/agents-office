@@ -1,24 +1,27 @@
+import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { AgentEvent } from '../../shared/types.ts';
 import { askServer, type Answer } from './ask-server.ts';
-import { commonProblem, launch, otherProblem, rules, toolQuestion, type AgentAdapter, type Reader, type StartOptions, type ToolServer } from './adapter.ts';
+import { commonProblem, freeSearch, launch, otherProblem, rules, toolQuestion, type AgentAdapter, type Reader, type StartOptions, type ToolServer } from './adapter.ts';
+import { photoType } from '../photos.ts';
 import { prepared } from './rpc.ts';
 import { capture, type ProcessResult } from './process.ts';
 
 // Проверено на claude 2.1.332: `claude --help` и пробные запуски.
-export function claudeArgs(o: Pick<StartOptions, 'model' | 'sessionId' | 'edit' | 'forbidden' | 'tools'>, mcp = ''): string[] {
-  const ask = !!mcp;
+export function claudeArgs(o: Pick<StartOptions, 'model' | 'sessionId' | 'edit' | 'forbidden' | 'tools' | 'photos'>, mcp = ''): string[] {
+  const ask = !!mcp, web = ask || freeSearch(o) ? ',WebSearch,WebFetch' : '';
   return [
-    '-p', '--output-format', 'stream-json', '--verbose',
+    '-p', '--output-format', 'stream-json', '--verbose', ...(o.photos?.length ? ['--input-format', 'stream-json'] : []),
     // Других инструментов у агента просто нет. Команды есть, только когда о них можно спросить человека.
-    '--tools', o.edit ? `Read,Glob,Grep,Edit,Write${ask ? ',Bash' : ''}` : 'Read,Glob,Grep',
+    '--tools', o.edit ? `Read,Glob,Grep,Edit,Write${ask ? ',Bash' : ''}${web}` : `Read,Glob,Grep${web}`,
+    ...(freeSearch(o) ? ['--allowedTools', 'WebSearch,WebFetch'] : []), // в остальных режимах о поиске спрашиваем
     '--restricted', // файлы только из рабочей папки; настройки и команды из самого проекта не выполняются
     // acceptEdits разрешает правки только в рабочей папке; всё, что требует вопроса, отклоняется.
     '--permission-mode', o.edit ? 'acceptEdits' : ask ? 'default' : 'dontAsk', ...(ask
       ? ['--permission-prompt-tool', 'mcp__office__ask', '--mcp-config', mcp, '--settings', askSettings(o)]
       : ['--permission-prompts', 'none']),
     '--strict-mcp-config', '--disable-slash-commands', '--no-chrome',
-    '--append-system-prompt', rules(o.edit, o.tools),
+    '--append-system-prompt', rules('claude', o.edit, o.tools),
     ...(o.model ? ['--model', o.model] : []),
     ...(o.sessionId ? ['--resume', o.sessionId] : []),
   ];
@@ -31,7 +34,7 @@ export const claudeServer = (t: ToolServer) => (t.kind === 'http'
 
 /** Спрашивать о каждой команде и каждом инструменте, даже если в личных настройках они разрешены. Команду держать внутри копии защитой самой macOS. */
 const askSettings = ({ forbidden, tools = [] }: Pick<StartOptions, 'forbidden' | 'tools'>) => JSON.stringify({
-  permissions: { ask: ['Bash', ...tools.map((t) => `mcp__${t.name}`)], blockReadsOutsideWorkingDirectories: true },
+  permissions: { ask: ['Bash', 'WebSearch', 'WebFetch', ...tools.map((t) => `mcp__${t.name}`)], blockReadsOutsideWorkingDirectories: true },
   sandbox: {
     enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false,
     filesystem: forbidden ? { denyRead: [forbidden], denyWrite: [forbidden] } : {},
@@ -43,6 +46,11 @@ export async function claudeDecision(ask: NonNullable<StartOptions['ask']>, tool
   if (server) {
     return await ask(toolQuestion(server.name, tool.slice(server.name.length + 7), input)) ? { behavior: 'allow' }
       : { behavior: 'deny', message: 'Человек не разрешил вызов инструмента. Не ищи обходной путь.' };
+  }
+  if (tool === 'WebSearch' || tool === 'WebFetch') {
+    const what = tool === 'WebSearch' ? input.query : input.url;
+    return typeof what === 'string' && await ask({ kind: 'search', text: what }) ? { behavior: 'allow' }
+      : { behavior: 'deny', message: 'Человек не разрешил поиск. Не ищи обходной путь.' };
   }
   if (!o.edit || tool !== 'Bash' || typeof input.command !== 'string' || input.dangerouslyDisableSandbox) {
     return { behavior: 'deny', message: 'Это действие выходит за пределы копии проекта и запрещено приложением.' };
@@ -68,10 +76,16 @@ function describe(block: Block): string {
   if (block.name === 'Edit' || block.name === 'Write') return typeof path === 'string' ? `Правлю ${basename(path)}` : 'Правлю файл';
   if (block.name?.startsWith('mcp__')) return 'Обращаюсь к инструменту';
   if (block.name === 'Bash') return 'Работаю с командой';
+  if (block.name === 'WebSearch') return 'Ищу в интернете';
+  if (block.name === 'WebFetch') return 'Читаю сайт';
   if (block.name === 'Glob') return 'Смотрю, какие есть файлы';
   if (block.name === 'Grep') return 'Ищу в файлах';
   return 'Работаю';
 }
+
+/** С фото задание уходит одним сообщением: сначала картинки, потом текст. Программе не нужен доступ к папке с фото. */
+export const claudeInput = (o: Pick<StartOptions, 'text' | 'photos'>) => (o.photos?.length ? `${JSON.stringify({ type: 'user', message: { role: 'user', content: [
+  ...o.photos.map((path) => ({ type: 'image', source: { type: 'base64', media_type: photoType(path), data: readFileSync(path).toString('base64') } })), { type: 'text', text: o.text }] } })}\n` : o.text);
 
 /** Превращает поток `claude` в события приложения. Процессов не касается, поэтому легко проверяется. */
 export class ClaudeReader implements Reader {
@@ -160,12 +174,12 @@ export const claude: AgentAdapter = {
 
   start(o, onEvent) {
     const { ask } = o;
-    if (!ask || !(o.edit || o.tools?.length)) return launch(o, { args: claudeArgs(o), input: o.text }, new ClaudeReader(), onEvent);
+    if (!ask || !(o.edit || o.tools?.length)) return launch(o, { args: claudeArgs(o), input: claudeInput(o) }, new ClaudeReader(), onEvent);
     return prepared('Claude', async () => {
       const server = await askServer((tool, input) => claudeDecision(ask, tool, input, o));
       const { mcpServers } = JSON.parse(server.config);
       const config = JSON.stringify({ mcpServers: { ...Object.fromEntries((o.tools ?? []).map((t) => [t.name, claudeServer(t)])), ...mcpServers } });
-      const run = launch(o, { args: claudeArgs(o, config), input: o.text }, new ClaudeReader(), onEvent);
+      const run = launch(o, { args: claudeArgs(o, config), input: claudeInput(o) }, new ClaudeReader(), onEvent);
       return { done: run.done.finally(() => server.close()), stop: () => run.stop() };
     }, onEvent);
   },

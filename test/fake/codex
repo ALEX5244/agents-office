@@ -57,6 +57,7 @@ function server() {
 }
 let text = '';
 process.stdin.on('data', (chunk) => { text += chunk; }).on('end', () => {
+  common.picture(text, '.codex/generated_images/cx-1');
   if (text.includes('НЕТ_ВХОДА')) { console.error('Error: Not logged in. Run `codex login` or set CODEX_API_KEY.'); process.exit(1); }
   out({ type: 'thread.started', thread_id: 'cx-1' });
   out({ type: 'turn.started' });

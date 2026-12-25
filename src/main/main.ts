@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, session, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -19,6 +19,8 @@ import { checkFolder } from './folder.ts';
 import { FORGOTTEN, History, nativeSession, withMemory } from './history.ts';
 import { gitProblem } from './git.ts';
 import { cleanMe } from '../shared/me.ts';
+import { photoType, Photos } from './photos.ts';
+import { safeUrl } from '../shared/links.ts';
 import { isModelId, SettingsStore } from './settings.ts';
 import { install, Keys, openLogin } from './setup.ts';
 import { joinLine, Tools } from './tools.ts';
@@ -37,6 +39,21 @@ let changes: Changes;
 let history: History;
 let keys: Keys;
 let tools: Tools;
+let photos: Photos;
+/** Фото, на которые ещё ссылаются задания. */
+const usedPhotos = () => history.list().flatMap((e) => [...(e.photos ?? []), ...(e.images ?? [])]);
+/** Большую картинку программы не примут: отдаём агенту уменьшенную копию. */
+function forAgent(name: string): string[] {
+  const path = photos.path(name);
+  if (!path || statSync(path).size < 3_000_000) return path ? [path] : [];
+  const small = join(app.getPath('userData'), 'photos', `${name}.small.jpg`);
+  if (!existsSync(small)) {
+    const image = nativeImage.createFromPath(path), { width, height } = image.getSize();
+    if (!width) return [];
+    writeFileSync(small, image.resize(width > height ? { width: Math.min(width, 2000) } : { height: Math.min(height, 2000) }).toJPEG(88), { mode: 0o600 });
+  }
+  return [small];
+}
 const installing = new Map<AgentId, { stopped: boolean; stop: () => Promise<void> }>();
 let quitting = false;
 
@@ -158,6 +175,17 @@ function registerApi() {
   });
   handle('git-problem', () => gitProblem());
   handle('install-git', () => new Promise<void>((resolve) => { execFile('/usr/bin/xcode-select', ['--install'], () => resolve()); }));
+  handle('open-link', async (url) => { const safe = safeUrl(url); if (safe) await shell.openExternal(safe); });
+  const bytes = (value: unknown) => { if (value instanceof Uint8Array) return value; throw new Error('Неверное фото'); };
+  handle('add-photo', (data) => photos.save(bytes(data)));
+  handle('convert-photo', (data) => photos.convert(bytes(data)));
+  handle('photo', (name) => { const path = photos.path(name); return path ? { data: new Uint8Array(readFileSync(path)), type: photoType(path) } : null; });
+  handle('save-photo', async (name) => {
+    const path = photos.path(name);
+    if (!path) return;
+    const to = await dialog.showSaveDialog(win!, { title: 'Сохранить картинку', buttonLabel: 'Сохранить', defaultPath: join(app.getPath('downloads'), `Картинка.${path.split('.').pop()}`) });
+    if (!to.canceled && to.filePath) photos.copyTo(String(name), to.filePath);
+  });
   handle('set-theme', (theme) => {
     if (!isTheme(theme)) return;
     settings.data.theme = theme;
@@ -218,10 +246,13 @@ function registerApi() {
     settings.save();
     return { projectDir: checked.dir };
   });
-  handle('forget', (ids) => {
+  handle('forget', (ids, draft) => {
+    // Фото, которые человек прикрепил, но ещё не отправил.
+    const held = Array.isArray(draft) ? draft.map(String) : [];
     const chosen = Array.isArray(ids) ? new Set(ids.map(String)) : null;
     // Пока о правках нет решения, запись нужна.
     history.remove((e) => changes.waiting(e.changeId) || !!(chosen && !chosen.has(e.id)));
+    if (!busy()) photos.keep([...usedPhotos(), ...held]);
     return history.list();
   });
 
@@ -248,21 +279,22 @@ function registerApi() {
     runs.set(runId, job);
     history.start({
       id: runId, group: q.group, mode: q.mode, step: q.step, steps: q.steps, thread: talk.length ? q.thread! : runId,
-      agent: id, task: q.text, project: checked.dir, at: started, edit: q.edit, status: 'running', answer: '', model: q.model, seconds: 0,
+      agent: id, task: q.text, project: checked.dir, at: started, edit: q.edit, status: 'running', answer: '', model: q.model, seconds: 0, ...(q.photos?.length ? { photos: q.photos } : {}),
     });
     // Правки этого разговора ещё ждут решения: продолжаем с них, чтобы агент видел свою прошлую работу.
     const before = talk.at(-1)?.changeId;
     const after = q.after ?? (q.edit && changes.waiting(before) ? before : undefined);
     const text = q.extra ? `${q.text}\n\n${q.extra}` : q.text;
     let sessionId = nativeSession(talk, q.edit);
-    let mine: ToolServer[] = [], without = '';
+    let mine: ToolServer[] = [], without = '', withPhotos = false;
     let copy: Copy | undefined;
     let last = { type: 'stopped' } as AgentEvent;
     try {
       mine = await tools.active(id);
       if (mine.length && adapter.keyReadOnly && keys.has(id)) { mine = []; without = `без инструментов: с API-ключом ${NAMES[id]} их не поддерживает`; }
       // С инструментами программа работает в другом режиме, поэтому прежний разговор напоминаем текстом.
-      if (mine.length) sessionId = undefined;
+      const alone = mine.length > 0 || (!!q.photos?.length && !!adapter.photosBreakSession);
+      if (alone) sessionId = undefined;
       const env = { ...envFor(id), ...tools.keyEnv(mine) };
       if (q.edit) {
         send({ type: 'status', text: 'Делаю копию проекта' });
@@ -270,7 +302,11 @@ function registerApi() {
         changes.setActive(copy, true);
       }
       while (!job.stopped && !quitting) {
+        // Без родного продолжения агент не помнит прежних картинок: прикладываем последние из них снова.
+        const older = sessionId ? [] : talk.flatMap((e) => [...(e.photos ?? []), ...(e.images ?? [])]).slice(-4);
+        withPhotos = older.length + (q.photos?.length ?? 0) > 0;
         job.run = adapter.start({
+          photos: [...older, ...(q.photos ?? [])].flatMap(forAgent),
           file, cwd: copy?.cwd ?? checked.dir, text: sessionId ? text : withMemory(talk, text), sessionId,
           model: q.model || undefined, env, tools: mine, edit: !!copy, forbidden: copy?.repo,
           ask: (question) => askPerson(job, question, send),
@@ -281,7 +317,11 @@ function registerApi() {
         sessionId = undefined; // программа забыла разговор: напоминаем его текстом
         last = { type: 'stopped' };
       }
-      if (last.type === 'done') last = { ...last, refused: job.refused, ...(mine.length ? { sessionId: undefined } : {}) };
+      if (last.type === 'done') {
+        const made = adapter.pictures && last.sessionId && isKey(last.sessionId) ? photos.adopt(adapter.pictures(homedir(), last.sessionId, started)) : [];
+        const lost = mine.length > 0 || (withPhotos && !!adapter.photosBreakSession);
+        last = { ...last, refused: job.refused, ...(made.length ? { images: made } : {}), ...(lost ? { sessionId: undefined } : {}) };
+      }
       if (last.type === 'error') last = { ...last, message: explain(id, last.message) };
       if (copy) last = await settle(copy, last, after);
       if (last.type === 'done' && without) last = { ...last, note: [last.note, without].filter(Boolean).join(' · ') };
@@ -342,6 +382,7 @@ function checkRequest(value: unknown): RunRequest {
   if (q.model !== '' && !isModelId(q.model)) throw new Error('Неверное имя модели');
   if (typeof q.edit !== 'boolean' || (q.after !== undefined && (!q.edit || !isKey(q.after)))) throw new Error('Неверный номер правок');
   if (!['own', 'all', 'chain'].includes(q.mode) || !isKey(q.group) || !Number.isInteger(q.step) || !Number.isInteger(q.steps)) throw new Error('Неверный режим');
+  if (q.photos !== undefined && (!Array.isArray(q.photos) || q.photos.length > 10 || !q.photos.every((name) => photos.path(name)))) throw new Error('Неверное фото');
   if (q.thread !== undefined && !isKey(q.thread)) throw new Error('Неверный номер разговора');
   return q;
 }
@@ -350,7 +391,7 @@ function outcome(last: AgentEvent): Partial<HistoryEntry> {
   if (last.type === 'error') return { status: 'error', answer: last.message };
   if (last.type !== 'done') return { status: 'stopped', answer: 'Остановлено: ты нажал «Стоп».' };
   return {
-    status: 'done', answer: last.text, ...(last.model ? { model: last.model } : {}), sessionId: last.sessionId, denied: last.denied, refused: last.refused, note: last.note,
+    status: 'done', answer: last.text, ...(last.model ? { model: last.model } : {}), sessionId: last.sessionId, denied: last.denied, ...(last.images ? { images: last.images } : {}), refused: last.refused, note: last.note,
     changeId: last.changes?.id, files: last.changes?.files.map(({ path, status, added, removed }) => ({ path, status, added, removed })),
   };
 }
@@ -452,6 +493,8 @@ else {
     keys = new Keys(join(app.getPath('userData'), 'keys.json'), safeStorage);
     tools = new Tools({ dir: app.getPath('userData'), home: homedir(), vault: safeStorage, env: () => agentEnv(process.env), program: (id) => programPath(adapters[id]) });
     history = new History(join(app.getPath('userData'), 'history.json'));
+    photos = new Photos(join(app.getPath('userData'), 'photos'));
+    photos.keep(usedPhotos()); // прикреплённое, но не отправленное до выхода
     session.defaultSession.setPermissionRequestHandler((_wc, _permission, allow) => allow(false));
     registerApi();
     dress();
