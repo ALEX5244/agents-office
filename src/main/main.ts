@@ -1,0 +1,449 @@
+import { execFile } from 'node:child_process';
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, safeStorage, session, type IpcMainInvokeEvent } from 'electron';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { AGENT_IDS, type AgentEvent, type AgentId, type AgentInfo, type AppState, type ChangeResult, type FolderResult, type HistoryEntry, type RunRequest, type ToolDraft } from '../shared/types.ts';
+import type { AgentAdapter, Question, Run, ToolServer } from './agents/adapter.ts';
+import { claude } from './agents/claude.ts';
+import { codex } from './agents/codex.ts';
+import { gemini } from './agents/gemini.ts';
+import { stopAll } from './agents/process.ts';
+import { SETUP } from '../shared/setup.ts';
+import { Changes, type Copy } from './changes.ts';
+import { agentEnv, findProgram, isProgram } from './env.ts';
+import { checkFolder } from './folder.ts';
+import { FORGOTTEN, History, nativeSession, withMemory } from './history.ts';
+import { gitProblem } from './git.ts';
+import { cleanMe } from '../shared/me.ts';
+import { isModelId, SettingsStore } from './settings.ts';
+import { install, Keys, openLogin } from './setup.ts';
+import { joinLine, Tools } from './tools.ts';
+
+const adapters: Record<AgentId, AgentAdapter> = { claude, codex, gemini };
+const page = pathToFileURL(join(__dirname, 'index.html')).href;
+interface Job { agent: AgentId; stopped: boolean; run?: Run; refused: number; asks: Map<string, (allow: boolean) => void> }
+const runs = new Map<string, Job>();
+let win: BrowserWindow | null = null;
+let settings: SettingsStore;
+let changes: Changes;
+let history: History;
+let keys: Keys;
+let tools: Tools;
+const installing = new Map<AgentId, { stopped: boolean; stop: () => Promise<void> }>();
+let quitting = false;
+
+const folder = (dir: string) => checkFolder(dir, homedir(), app.getPath('userData'));
+const programPath = (adapter: AgentAdapter) => settings.data.programs[adapter.id] ?? findProgram(adapter.program, process.env);
+
+/** Ключ получает только процесс своего агента и только если человек сам его ввёл. */
+function envFor(id: AgentId): Record<string, string> {
+  const name = adapters[id].keyVar, key = name ? keys.get(id) : undefined;
+  return { ...agentEnv(process.env), ...(name && key ? { [name]: key } : {}) };
+}
+
+async function info(id: AgentId): Promise<AgentInfo> {
+  const adapter = adapters[id];
+  const customPath = settings.data.programs[id] !== undefined;
+  const modelsEditable = !!adapter.defaultModels;
+  const own = (settings.data.modelLists[id] ?? adapter.defaultModels ?? []).map((name) => ({ id: name, name }));
+  const base = { id, customPath, modelsEditable, models: own, model: settings.data.models[id] ?? '', skipped: settings.data.skipped.includes(id), hasKey: keys.has(id), met: settings.data.met.includes(id) };
+  const path = programPath(adapter);
+  if (!path) return { ...base, state: 'missing', message: 'Программа не найдена. Установи её или укажи путь ниже.' };
+  if (!isProgram(path)) return { ...base, path, state: 'missing', message: 'По указанному пути программы нет.' };
+  const cwd = app.getPath('userData');
+  let env: Record<string, string>;
+  try { env = envFor(id); } catch (error) { return { ...base, path, state: 'error', message: (error as Error).message }; }
+  const checked = await adapter.check(path, env, cwd);
+  if (checked.state === 'ready' && !settings.data.met.includes(id)) { settings.data.met.push(id); settings.save(); base.met = true; }
+  const models = checked.state === 'ready' ? await adapter.listModels(path, env, cwd) : null;
+  return { ...base, path, models: models ?? own, ...checked };
+}
+
+/** Принимаем команды только от собственного окна. */
+function handle(channel: string, fn: (...args: unknown[]) => unknown) {
+  ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
+    if (event.sender !== win?.webContents || event.senderFrame?.url !== page) throw new Error('Чужой отправитель');
+    return fn(...args);
+  });
+}
+const agentId = (value: unknown): AgentId => {
+  if (!AGENT_IDS.includes(value as AgentId)) throw new Error('Неизвестный агент');
+  return value as AgentId;
+};
+
+function registerApi() {
+  // Агентов окно проверяет по отдельности: медленный или сломанный не задерживает остальных.
+  handle('state', async (): Promise<AppState> => {
+    const saved = settings.data.projectDir;
+    const checked = saved ? folder(saved) : null;
+    return { setupDone: settings.data.setupDone, me: settings.data.me, team: settings.data.met.filter((id) => !settings.data.skipped.includes(id)), projectDir: checked && 'dir' in checked ? checked.dir : null, pending: await changes.pending(), history: history.list() };
+  });
+
+  handle('choose-folder', async (): Promise<FolderResult> => {
+    const current = settings.data.projectDir;
+    const picked = await dialog.showOpenDialog(win!, {
+      title: 'Папка проекта', message: 'Агенты будут видеть только эту папку', buttonLabel: 'Выбрать', properties: ['openDirectory'],
+      // При разработке сразу показываем папку приложения: рядом лежит учебный сайт.
+      defaultPath: current ?? (app.isPackaged ? undefined : app.getAppPath()),
+    });
+    if (picked.canceled || !picked.filePaths[0]) return { projectDir: current };
+    const checked = folder(picked.filePaths[0]);
+    if ('error' in checked) return { projectDir: current, error: checked.error };
+    settings.data.projectDir = checked.dir;
+    settings.save();
+    return { projectDir: checked.dir };
+  });
+
+  handle('install', async (value): Promise<ChangeResult> => {
+    const id = agentId(value);
+    if (installing.has(id)) return { ok: false, message: 'Установка уже идёт.' };
+    if (programPath(adapters[id])) return { ok: true, message: 'Программа уже установлена.' };
+    // Только для автотестов из папки проекта: вместо сайта производителя локальный файл. В готовом приложении не действует.
+    const fake = app.isPackaged ? undefined : process.env.OFFICE_TEST_INSTALL;
+    const job = install(id, agentEnv(process.env), homedir(), (text) => { if (win && !win.isDestroyed()) win.webContents.send('install-text', id, text); }, fake ? pathToFileURL(join(fake, `${id}.sh`)).href : undefined);
+    const state = { stopped: false, stop: () => { state.stopped = true; return job.run.stop(); } };
+    installing.set(id, state);
+    const problem = await job.done;
+    installing.delete(id);
+    if (state.stopped) return { ok: false, message: 'Установка отменена.' };
+    if (problem) return { ok: false, message: problem };
+    return programPath(adapters[id]) ? { ok: true, message: 'Установлено.' } : { ok: false, message: 'Установщик закончил, но программа не нашлась. Нажми «Проверить снова».' };
+  });
+  handle('cancel-install', (value) => installing.get(agentId(value))?.stop());
+  handle('login', async (value): Promise<ChangeResult> => {
+    const id = agentId(value), path = programPath(adapters[id]);
+    if (!path || !isProgram(path)) return { ok: false, message: 'Сначала установи программу.' };
+    try { await openLogin(id, path, join(app.getPath('userData'), 'login')); return { ok: true, message: 'Открыт «Терминал». Войди там в свой аккаунт и вернись сюда.' }; }
+    catch (error) { return { ok: false, message: (error as Error).message }; }
+  });
+  handle('try-agent', async (value): Promise<ChangeResult> => {
+    const id = agentId(value), file = programPath(adapters[id]);
+    if (!file) return { ok: false, message: 'Программа не найдена.' };
+    if (quitting || [...runs.values()].some((r) => r.agent === id)) return { ok: false, message: 'Агент сейчас занят заданием. Попробуй позже.' };
+    // Пустая папка: проверка не читает твоих файлов.
+    const cwd = join(app.getPath('userData'), 'check');
+    mkdirSync(cwd, { recursive: true });
+    let last = { type: 'stopped' } as AgentEvent;
+    const started = Date.now(), job: Job = { agent: id, stopped: false, refused: 0, asks: new Map() }, runId = randomUUID();
+    runs.set(runId, job);
+    try {
+      job.run = adapters[id].start({ file, cwd, text: 'Ответь одним словом: готов', env: envFor(id), model: settings.data.models[id] }, (event) => { last = event; });
+      const timer = setTimeout(() => void job.run?.stop(), 90_000);
+      await job.run.done;
+      clearTimeout(timer);
+    } catch (error) { last = { type: 'error', message: (error as Error).message }; }
+    runs.delete(runId);
+    if (last.type === 'done') return { ok: true, message: `Ответил: «${last.text.slice(0, 60)}», ${Math.max(1, Math.round((Date.now() - started) / 1000))} с.` };
+    return { ok: false, message: last.type === 'error' ? explain(id, last.message) : 'Не ответил за полторы минуты. Попробуй ещё раз.' };
+  });
+  handle('skip', (value, skip) => {
+    const id = agentId(value);
+    settings.data.skipped = [...settings.data.skipped.filter((x) => x !== id), ...(skip === true ? [id] : [])];
+    settings.save();
+    return info(id);
+  });
+  handle('set-key', (value, key): ChangeResult => {
+    const id = agentId(value);
+    if (!adapters[id].keyVar || typeof key !== 'string') return { ok: false, message: 'Этот агент не работает с API-ключом.' };
+    try { keys.set(id, key.trim()); } catch (error) { return { ok: false, message: (error as Error).message }; }
+    return { ok: true, message: key ? 'Ключ сохранён. Теперь запросы оплачиваются по нему, а не по подписке.' : 'Ключ удалён. Агент снова работает по подписке.' };
+  });
+  handle('git-problem', () => gitProblem());
+  handle('install-git', () => new Promise<void>((resolve) => { execFile('/usr/bin/xcode-select', ['--install'], () => resolve()); }));
+  handle('set-me', (me) => { settings.data.me = cleanMe(me); settings.save(); });
+  handle('finish-setup', () => { settings.data.setupDone = true; settings.save(); });
+
+  const attempt = async (work: () => Promise<ChangeResult>): Promise<ChangeResult> => { try { return await work(); } catch (error) { return { ok: false, message: (error as Error).message }; } };
+  const busy = (id?: AgentId) => [...runs.values()].some((r) => !id || r.agent === id);
+  const LATER: ChangeResult = { ok: false, message: 'Сейчас агент выполняет задание. Дождись конца и попробуй ещё раз.' };
+  handle('tools', () => tools.view());
+  // Проверочный сервер лежит внутри приложения и запускается им самим, поэтому Node.js не нужен.
+  handle('check-tool', () => ({ name: 'office_check', line: joinLine(['/usr/bin/env', 'ELECTRON_RUN_AS_NODE=1', process.execPath, join(__dirname, 'check-server.js')]) }));
+  handle('plan-tool', (draft) => { try { return tools.plan(draft as ToolDraft); } catch (error) { return { error: (error as Error).message }; } });
+  handle('add-tool', (draft) => (busy() ? LATER : attempt(() => tools.add(draft as ToolDraft))));
+  handle('set-tool', (name, value, on) => { const id = agentId(value); return busy(id) ? LATER : attempt(() => tools.set(String(name), id, on === true)); });
+  handle('remove-tool', (name) => (busy() ? LATER : attempt(() => tools.remove(String(name)))));
+
+  handle('check-agent', (id) => info(agentId(id)));
+  handle('choose-program', async (value) => {
+    const id = agentId(value);
+    const picked = await dialog.showOpenDialog(win!, {
+      title: 'Программа агента', message: `Укажи файл программы ${adapters[id].program}`, buttonLabel: 'Выбрать',
+      properties: ['openFile', 'showHiddenFiles'],
+    });
+    if (!picked.canceled && picked.filePaths[0]) { settings.data.programs[id] = picked.filePaths[0]; settings.save(); }
+    return info(id);
+  });
+  handle('reset-program', (value) => {
+    const id = agentId(value);
+    delete settings.data.programs[id];
+    settings.save();
+    return info(id);
+  });
+
+  handle('set-model', (value, model) => {
+    const id = agentId(value);
+    if (model === '') delete settings.data.models[id];
+    else if (isModelId(model)) settings.data.models[id] = model;
+    else throw new Error('Неверное имя модели');
+    settings.save();
+  });
+  handle('set-model-list', (value, models) => {
+    const id = agentId(value);
+    const list = Array.isArray(models) ? [...new Set(models.filter(isModelId))].slice(0, 50) : [];
+    if (list.length) settings.data.modelLists[id] = list; else delete settings.data.modelLists[id];
+    settings.save();
+    return info(id);
+  });
+
+  handle('open-project', (id): FolderResult => {
+    const current = settings.data.projectDir;
+    const checked = folder(history.find(String(id))?.project ?? '');
+    if ('error' in checked) return { projectDir: current, error: checked.error };
+    settings.data.projectDir = checked.dir;
+    settings.save();
+    return { projectDir: checked.dir };
+  });
+  handle('forget', (ids) => {
+    const chosen = Array.isArray(ids) ? new Set(ids.map(String)) : null;
+    // Пока о правках нет решения, запись нужна.
+    history.remove((e) => changes.waiting(e.changeId) || !!(chosen && !chosen.has(e.id)));
+    return history.list();
+  });
+
+  handle('run', async (runId, request) => {
+    const q = checkRequest(request);
+    if (typeof runId !== 'string' || !isKey(runId) || runs.has(runId)) throw new Error('Неверный номер задания');
+    const id = q.agent;
+    const send = (event: AgentEvent) => { if (win && !win.isDestroyed()) win.webContents.send('agent-event', runId, event); };
+    const adapter = adapters[id];
+    if (quitting) return;
+    if ([...runs.values()].some((r) => r.agent === id)) return send({ type: 'error', message: 'Агент ещё занят предыдущим заданием.' });
+    if (!settings.data.projectDir) return send({ type: 'error', message: 'Сначала выбери папку проекта.' });
+    const checked = folder(settings.data.projectDir);
+    if ('error' in checked) return send({ type: 'error', message: checked.error });
+    const file = programPath(adapter);
+    if (!file) return send({ type: 'error', message: 'Программа агента не найдена. Проверь путь в карточке.' });
+    if (q.edit && adapter.keyReadOnly && keys.has(id)) return send({ type: 'error', message: `С API-ключом ${NAMES[id]} умеет только читать. Для правок удали ключ в его карточке и войди в аккаунт.` });
+    const talk = q.thread ? history.thread(q.thread).filter((e) => e.agent === id) : [];
+    // Разговор об одном проекте не должен попасть в другой.
+    if (talk.some((e) => e.project !== checked.dir)) return send({ type: 'error', message: 'Этот разговор о другой папке. Сначала вернись в неё.' });
+
+    const job: Job = { agent: id, stopped: false, refused: 0, asks: new Map() };
+    const started = Date.now();
+    runs.set(runId, job);
+    history.start({
+      id: runId, group: q.group, mode: q.mode, step: q.step, steps: q.steps, thread: talk.length ? q.thread! : runId,
+      agent: id, task: q.text, project: checked.dir, at: started, edit: q.edit, status: 'running', answer: '', model: q.model, seconds: 0,
+    });
+    // Правки этого разговора ещё ждут решения: продолжаем с них, чтобы агент видел свою прошлую работу.
+    const before = talk.at(-1)?.changeId;
+    const after = q.after ?? (q.edit && changes.waiting(before) ? before : undefined);
+    const text = q.extra ? `${q.text}\n\n${q.extra}` : q.text;
+    let sessionId = nativeSession(talk, q.edit);
+    let mine: ToolServer[] = [], without = '';
+    let copy: Copy | undefined;
+    let last = { type: 'stopped' } as AgentEvent;
+    try {
+      mine = await tools.active(id);
+      if (mine.length && adapter.keyReadOnly && keys.has(id)) { mine = []; without = `без инструментов: с API-ключом ${NAMES[id]} их не поддерживает`; }
+      // С инструментами программа работает в другом режиме, поэтому прежний разговор напоминаем текстом.
+      if (mine.length) sessionId = undefined;
+      const env = { ...envFor(id), ...tools.keyEnv(mine) };
+      if (q.edit) {
+        send({ type: 'status', text: 'Делаю копию проекта' });
+        copy = await changes.create(id, q.text, checked.dir, after);
+        changes.setActive(copy, true);
+      }
+      while (!job.stopped && !quitting) {
+        job.run = adapter.start({
+          file, cwd: copy?.cwd ?? checked.dir, text: sessionId ? text : withMemory(talk, text), sessionId,
+          model: q.model || undefined, env, tools: mine, edit: !!copy, forbidden: copy?.repo,
+          ask: (question) => askPerson(job, question, send),
+        }, (event) => { if (event.type === 'done' || event.type === 'error' || event.type === 'stopped') last = event; else send(event); });
+        await job.run.done;
+        for (const answer of [...job.asks.values()]) answer(false); // агент закончил, не дождавшись ответа
+        if (!sessionId || last.type !== 'error' || !FORGOTTEN.test(last.message)) break;
+        sessionId = undefined; // программа забыла разговор: напоминаем его текстом
+        last = { type: 'stopped' };
+      }
+      if (last.type === 'done') last = { ...last, refused: job.refused, ...(mine.length ? { sessionId: undefined } : {}) };
+      if (last.type === 'error') last = { ...last, message: explain(id, last.message) };
+      if (copy) last = await settle(copy, last, after);
+      if (last.type === 'done' && without) last = { ...last, note: [last.note, without].filter(Boolean).join(' · ') };
+      if (last.type === 'done' && after) last = { ...last, replaced: after };
+    } catch (error) {
+      last = { type: 'error', message: `Проект не изменён. ${(error as Error).message}` };
+      if (copy) await changes.discard(copy).catch(() => {});
+    }
+    if (copy) changes.setActive(copy, false);
+    runs.delete(runId);
+    if (last.type === 'done' && last.replaced) history.decide(last.replaced, 'replaced');
+    const entry = history.finish(runId, { seconds: Math.max(1, Math.round((Date.now() - started) / 1000)), ...outcome(last) });
+    send({ ...last, entry } as AgentEvent);
+  });
+  handle('stop', async (runId) => {
+    const job = runs.get(String(runId));
+    if (!job) return;
+    job.stopped = true;
+    for (const answer of [...job.asks.values()]) answer(false);
+    await job.run?.stop();
+  });
+
+  handle('answer', (runId, askId, allow) => {
+    const job = runs.get(String(runId));
+    const answer = job?.asks.get(String(askId));
+    if (!job || !answer) return; // уже отвечено или задание закончилось
+    if (allow !== true) job.refused++;
+    answer(allow === true);
+  });
+
+  handle('edit-status', () => {
+    const checked = folder(settings.data.projectDir ?? '');
+    return 'error' in checked ? { state: 'unavailable', message: 'Сначала выбери папку проекта.' } : changes.status(checked.dir);
+  });
+  handle('init-git', () => {
+    const checked = folder(settings.data.projectDir ?? '');
+    return 'error' in checked ? { ok: false, message: checked.error } : changes.initGit(checked.dir);
+  });
+  handle('accept', async (id) => {
+    const result = await changes.accept(String(id));
+    if (result.ok) history.decide(String(id), 'accepted');
+    return result;
+  });
+  handle('reject', async (id) => {
+    const result = await changes.reject(String(id));
+    if (result.ok) history.decide(String(id), 'rejected');
+    return result;
+  });
+}
+
+const isKey = (value: unknown): value is string => typeof value === 'string' && /^[\w-]{1,64}$/.test(value);
+/** Окну не доверяем: проверяем каждое поле. */
+function checkRequest(value: unknown): RunRequest {
+  const q = (value ?? {}) as RunRequest;
+  agentId(q.agent);
+  if (typeof q.text !== 'string' || !q.text.trim() || q.text.length > 100_000) throw new Error('Неверный текст задания');
+  if (q.extra !== undefined && (typeof q.extra !== 'string' || q.extra.length > 50_000)) throw new Error('Неверный результат предыдущего');
+  if (q.model !== '' && !isModelId(q.model)) throw new Error('Неверное имя модели');
+  if (typeof q.edit !== 'boolean' || (q.after !== undefined && (!q.edit || !isKey(q.after)))) throw new Error('Неверный номер правок');
+  if (!['own', 'all', 'chain'].includes(q.mode) || !isKey(q.group) || !Number.isInteger(q.step) || !Number.isInteger(q.steps)) throw new Error('Неверный режим');
+  if (q.thread !== undefined && !isKey(q.thread)) throw new Error('Неверный номер разговора');
+  return q;
+}
+/** Что из итога остаётся в истории. Содержимое файлов не храним, только их список. */
+function outcome(last: AgentEvent): Partial<HistoryEntry> {
+  if (last.type === 'error') return { status: 'error', answer: last.message };
+  if (last.type !== 'done') return { status: 'stopped', answer: 'Остановлено: ты нажал «Стоп».' };
+  return {
+    status: 'done', answer: last.text, ...(last.model ? { model: last.model } : {}), sessionId: last.sessionId, denied: last.denied, refused: last.refused, note: last.note,
+    changeId: last.changes?.id, files: last.changes?.files.map(({ path, status, added, removed }) => ({ path, status, added, removed })),
+  };
+}
+
+/** С ключом совет «войди в аккаунт» был бы неверным. */
+const explain = (id: AgentId, message: string) => (keys.has(id) && message.startsWith('Нужно войти')
+  ? `${SETUP[id].maker} не принимает этот API-ключ. Проверь его на сайте или удали в карточке агента, чтобы работать по подписке.` : message);
+
+const NAMES: Record<AgentId, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
+/** Невидимые знаки и знаки, меняющие порядок букв, показываем кодом: команда на экране должна совпадать с настоящей. */
+const visible = (text: string) => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => `\\u{${c.charCodeAt(0).toString(16)}}`);
+
+/** Число вопросов на значке в Dock. Работает, даже если macOS не разрешила уведомления. */
+function showWaiting() {
+  let count = 0;
+  for (const job of runs.values()) count += job.asks.size;
+  app.dock?.setBadge(count ? String(count) : '');
+}
+
+/** Ждёт ответа человека сколько угодно. «Стоп» и выход означают «Нет». */
+function askPerson(job: Job, question: Question, send: (event: AgentEvent) => void): Promise<boolean> {
+  if (job.stopped || quitting) return Promise.resolve(false);
+  const askId = randomUUID(), text = visible(question.text);
+  return new Promise((resolve) => {
+    let note: Notification | undefined, bounce: number | undefined;
+    job.asks.set(askId, (allow) => { job.asks.delete(askId); note?.close(); if (bounce !== undefined) app.dock?.cancelBounce(bounce); showWaiting(); resolve(allow); });
+    showWaiting();
+    send({ type: 'ask', askId, kind: question.kind, text });
+    if (win?.isFocused()) return;
+    bounce = app.dock?.bounce('critical'); // прыгает, пока человек не откроет окно
+    if (!Notification.isSupported()) return;
+    note = new Notification({ title: `${NAMES[job.agent]} ждёт твоего решения`, body: `${{ command: 'Команда', search: 'Поиск в интернете', tool: 'Инструмент' }[question.kind]}: ${text.slice(0, 120)}` });
+    note.on('click', () => { if (win?.isMinimized()) win.restore(); win?.show(); win?.focus(); });
+    note.on('failed', (_event, error) => console.error('Уведомление не показано:', error)); // значок в Dock прыгает в любом случае
+    note.on('show', () => console.log('Уведомление показано'));
+    note.show();
+  });
+}
+
+/** Итог задания с правками: законченная работа ждёт решения человека, незаконченная копия удаляется. */
+async function settle(copy: Copy, last: AgentEvent, after?: string): Promise<AgentEvent> {
+  if (last.type !== 'done') {
+    await changes.discard(copy);
+    return last.type === 'error' ? { ...last, message: `${last.message} Проект не изменён, копия с правками удалена.` } : last;
+  }
+  const set = await changes.finish(copy, last.text, last.model ?? '', after);
+  return set ? { ...last, changes: set } : { ...last, note: 'файлы не изменились' };
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1180, height: 900, minWidth: 420, minHeight: 500, title: 'Офис агентов', backgroundColor: '#2b59c3',
+    webPreferences: {
+      preload: join(__dirname, 'preload.js'),
+      contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false,
+    },
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+  win.webContents.on('render-process-gone', () => { void stopAll().then(() => { if (!quitting) win?.reload(); }); });
+  win.on('closed', () => { win = null; app.quit(); });
+  void win.loadURL(page);
+}
+
+function createMenu() {
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: 'Офис агентов', submenu: [
+      { role: 'about', label: 'Об «Офисе агентов»' }, { type: 'separator' },
+      { role: 'hide', label: 'Скрыть «Офис агентов»' }, { role: 'hideOthers', label: 'Скрыть остальные' }, { role: 'unhide', label: 'Показать все' },
+      { type: 'separator' }, { role: 'quit', label: 'Завершить «Офис агентов»' }] },
+    { label: 'Правка', submenu: [
+      { role: 'undo', label: 'Отменить' }, { role: 'redo', label: 'Повторить' }, { type: 'separator' },
+      { role: 'cut', label: 'Вырезать' }, { role: 'copy', label: 'Скопировать' }, { role: 'paste', label: 'Вставить' }, { role: 'selectAll', label: 'Выбрать все' }] },
+    { label: 'Вид', submenu: [
+      { role: 'zoomIn', label: 'Увеличить' }, { role: 'zoomOut', label: 'Уменьшить' }, { role: 'resetZoom', label: 'Обычный размер' },
+      { type: 'separator' }, { role: 'togglefullscreen', label: 'На весь экран' }] },
+    { label: 'Окно', role: 'windowMenu', submenu: [{ role: 'minimize', label: 'Свернуть' }, { role: 'close', label: 'Закрыть' }] },
+  ]));
+}
+
+// Выходим только после того, как все процессы агентов завершены.
+let ready = false;
+app.on('before-quit', (event) => {
+  quitting = true;
+  if (ready) return;
+  event.preventDefault();
+  // Сначала агенты, потом дождаться git: принятие правок не должно оборваться на полпути.
+  void stopAll().then(() => Promise.all([changes?.idle(), tools?.idle()])).then(() => { ready = true; app.quit(); });
+});
+app.on('window-all-closed', () => app.quit());
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => app.quit());
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', () => { if (win?.isMinimized()) win.restore(); win?.focus(); });
+  void app.whenReady().then(() => {
+    settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'));
+    changes = new Changes(app.getPath('userData'));
+    keys = new Keys(join(app.getPath('userData'), 'keys.json'), safeStorage);
+    tools = new Tools({ dir: app.getPath('userData'), home: homedir(), vault: safeStorage, env: () => agentEnv(process.env), program: (id) => programPath(adapters[id]) });
+    history = new History(join(app.getPath('userData'), 'history.json'));
+    session.defaultSession.setPermissionRequestHandler((_wc, _permission, allow) => allow(false));
+    registerApi();
+    createMenu();
+    createWindow();
+  });
+}

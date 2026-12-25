@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Офис агентов</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<header><div class="wrap"><h1>Офис агентов</h1><div class="folder"><p id="dir"></p><button type="button" id="teamopen">Команда</button><button type="button" id="toolsopen">Инструменты</button><button type="button" id="pick">Выбрать папку</button></div></div></header>
+<section id="setup" class="wrap" hidden><h2>Собери команду</h2><p>Агенты работают под твоими собственными аккаунтами, через официальные программы на этом Mac. Любого можно пропустить: хватит и одного.</p>
+<div id="team"></div>
+<article class="member"><h3>Ты в офисе</h3><div class="me"><svg viewBox="318 346 366 154" aria-hidden="true"><rect x="318" y="346" width="366" height="154" fill="var(--floor)"/><g id="mebox"></g></svg><div class="mefields">
+<label for="mename">Имя на табличке</label><input id="mename" autocomplete="off" spellcheck="false" maxlength="14" placeholder="Ты">
+<label for="mehair">Причёска</label><select id="mehair"></select>
+<div class="swatches" id="mehaircolor" role="group" aria-label="Цвет волос"></div><div class="swatches" id="meshirt" role="group" aria-label="Цвет одежды"></div></div></div><p class="why">Это хранится только на твоём Mac, агенты этого не видят.</p></article>
+<article class="member"><h3>Правки в файлах<span id="gitstate" class="state"></span></h3><p id="gittext" class="why" role="status"></p><div class="row"><button type="button" id="gitget" hidden>Установить инструменты Apple</button></div></article>
+<article class="member"><h3>Папка проекта</h3><p id="setupdir" class="why"></p><div class="row"><button type="button" id="setuppick">Выбрать папку</button></div></article>
+<div class="finish"><p id="setupsum" role="status"></p><button type="button" id="setupdone" class="main">Начать работу</button></div></section>
+<section id="tools" class="wrap" hidden><h2>Инструменты</h2><p>MCP-серверы дают агентам новые умения: работать с другими программами и сервисами. Перед каждым вызовом агент спросит тебя.</p>
+<p id="toolsay" role="status"></p>
+<div id="toollist"></div>
+<article class="member"><h3>Добавить инструмент</h3><form id="toolform">
+<label for="toolname">Имя латинскими буквами</label><input id="toolname" autocomplete="off" spellcheck="false" maxlength="40">
+<label for="toolkind">Где он работает</label><select id="toolkind"><option value="stdio">Программа на этом Mac</option><option value="http">Адрес в интернете</option></select>
+<label for="toolline" id="toollinelabel">Команда запуска</label><textarea id="toolline" spellcheck="false" maxlength="4000"></textarea>
+<fieldset><legend>Ключи, если нужны</legend><div id="toolkeys"></div><button type="button" id="toolmore">Ещё ключ</button></fieldset>
+<fieldset><legend>Кому включить</legend><div id="toolwho" class="row"></div></fieldset>
+<div class="row"><button class="main" id="toolnext">Дальше</button><button type="button" id="toolcheck">Подставить проверочный</button></div></form><div id="toolconsent"></div></article>
+<article class="member"><h3>Уже есть в самих программах</h3><p class="why">Эти записи сделаны не здесь. Приложение их не меняет, а агенты в офисе ими не пользуются.</p><div id="toolothers"></div></article>
+<div class="finish"><p>Подключения из плагинов и аккаунтов сервисов здесь не видны.</p><button type="button" id="toolsdone" class="main">Вернуться в офис</button></div></section>
+<div id="scene"><div id="stage">
+<svg viewBox="0 0 1000 500" role="group" aria-label="Офис: агенты за столами, внизу твой стол">
+<rect width="1000" height="145" fill="var(--wall)"/><rect y="145" width="1000" height="355" fill="var(--floor)"/>
+<g stroke="var(--floor2)" stroke-width="3"><path d="M0 215H1000M0 290H1000M0 370H1000M0 450H1000M120 145V215M460 145V215M760 145V215M300 215V290M660 215V290M90 290V370M480 290V370M880 290V370M250 370V450M720 370V450"/></g>
+<rect y="140" width="1000" height="9" fill="#14204a" opacity=".35"/>
+<g><rect x="290" y="18" width="100" height="88" rx="4" fill="#fff"/><rect x="297" y="25" width="86" height="74" fill="var(--sky)"/><path d="M297 99V74l18-14 16 16 20-26 32 30v19z" fill="#6f8fe0"/><path d="M340 25v74" stroke="#fff" stroke-width="5"/>
+<rect x="610" y="18" width="100" height="88" rx="4" fill="#fff"/><rect x="617" y="25" width="86" height="74" fill="var(--sky)"/><circle cx="683" cy="45" r="10" fill="#fff"/><path d="M617 99V80l24-20 22 18 16-12 24 20v13z" fill="#6f8fe0"/><path d="M660 25v74" stroke="#fff" stroke-width="5"/></g>
+<g><path d="M35 200l6 46h34l6-46z" fill="#d93a2b"/><path d="M58 202C20 190 18 150 24 130c22 12 32 36 34 60 0-40 2-62 14-84 14 26 8 60-10 84 12-18 24-26 38-28-2 24-20 40-42 40z" fill="#23854f"/></g>
+<g><rect x="926" y="150" width="50" height="104" rx="6" fill="#fff"/><rect x="934" y="190" width="34" height="26" fill="#14204a"/><path d="M944 214h14l-2-12h-10z" fill="#fff"/><circle cx="941" cy="172" r="5" fill="#d93a2b"/><circle cx="957" cy="172" r="5" fill="#2b59c3"/></g>
+<ellipse cx="500" cy="385" rx="250" ry="60" fill="#d93a2b"/><ellipse cx="500" cy="385" rx="228" ry="49" fill="none" stroke="#fff" stroke-width="3"/>
+<g id="back"></g><g id="desks"></g><g id="front"></g>
+<g id="boss"></g>
+</svg><div id="bubs"></div></div></div>
+<main class="wrap"><section id="desk"><form id="f"><label for="t">Что кому сделать?</label>
+<div id="talk" hidden></div><div class="modes" id="modes" role="group" aria-label="Режим"></div><textarea id="t" maxlength="100000"></textarea><label class="edit"><input type="checkbox" id="edit">Разрешить правки в файлах для этого задания</label><div id="notice" role="alert" hidden></div><p id="hint" aria-live="polite"></p><button id="go">Раздать задания</button></form></section>
+<section id="cards" aria-label="Агенты"></section>
+<section id="nobody" hidden><p id="nobodytext" role="status"></p><button type="button" id="nobodyadd" class="main">Собрать команду</button></section>
+<section id="tray"><h2>Готово, лежит у тебя на столе</h2><p id="empty">Пока пусто. Здесь появятся ответы.</p><ul id="out" aria-live="polite"></ul></section>
+<section id="history" hidden><h2>Прошлые задания</h2><div class="row bar"><input type="search" id="search" placeholder="Найти в истории" aria-label="Найти в истории"><button type="button" id="wipe">Очистить историю</button><span class="row" id="wipesure" hidden><button type="button" id="wipeyes">Точно удалить всё</button><button type="button" id="wipeno">Оставить</button></span></div><p id="nothing" hidden>Ничего не нашлось.</p><ul id="past"></ul><button type="button" id="moreold" hidden>Показать ещё</button></section></main>
+<script src="app.js"></script></body></html>

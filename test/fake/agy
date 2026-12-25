@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+// Поддельный agy: повторяет вывод agy 1.6.4.
+const common = require('./common.js');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('1.6.4'); process.exit(0); }
+if (args[0] === 'login') { console.log('Signed in as someone@example.com (Google OAuth).'); process.exit(0); }
+if (args.includes('models')) { console.log('Fetching available models...\ngemini-x-high\tGemini X (High)\ngemini-x-low\tGemini X (Low)'); process.exit(0); }
+const CONFIG = '.gemini/config/mcp_config.json';
+if (args[0] === 'mcp') {
+  if (args[1] === 'remove') common.change(CONFIG, (s) => { delete s[args[2]]; });
+  if (args[1] === 'add') common.change(CONFIG, (s) => { s[args[2]] = args[3] === '--' ? { command: args[4], args: args.slice(5), disabled: false } : { serverUrl: args[3], disabled: false }; });
+  return;
+}
+if (args[0] === 'acp') { acp(); return; }
+const out = (value) => console.log(JSON.stringify(value));
+function acp() {
+  const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
+  const update = (u) => send({ method: 'session/update', params: { update: u } });
+  process.on('SIGTERM', () => {}); // настоящий agy завершается не сразу
+  let answered, model;
+  common.lines(async (m) => {
+    if (m.id === 'q1') return answered(m.result.outcome);
+    if (m.method === 'session/set_model') model = m.params.modelId;
+    if (m.method !== 'session/prompt') return m.id !== undefined && send({ id: m.id, result: m.method === 'session/new' ? { sessionId: 'ag-1' } : {} });
+    const text = m.params.prompt[0].text;
+    const end = (answer) => { update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: answer } }); send({ id: m.id, result: { stopReason: 'end_turn' } }); };
+    if (text.includes('ЛИМИТ')) return send({ id: m.id, error: { code: 1, message: 'RESOURCE_EXHAUSTED: quota exceeded' } });
+    if (text.includes('ДОБАВЬ')) common.edit(text, 'gemini');
+    const tool = common.wanted(text);
+    if (tool) {
+      const toolCall = { toolCallId: 't2', name: 'call_mcp_tool', kind: 'execute', args: { ServerName: tool.server, ToolName: tool.tool, Arguments: { а: 1 } } };
+      update({ sessionUpdate: 'tool_call', ...toolCall });
+      if (!text.includes('МОЛЧА')) {
+        const o = await new Promise((resolve) => { answered = resolve; send({ id: 'q1', method: 'session/request_permission', params: { toolCall, options: [{ optionId: 'yes', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }] } }); });
+        if (o.optionId !== 'yes') return end('отказ');
+      }
+      const result = await common.callTool(common.servers(CONFIG)[tool.server], tool.tool, process.env);
+      update({ sessionUpdate: 'tool_call_update', ...toolCall, status: 'completed' });
+      return end(result);
+    }
+    const command = common.command(text);
+    if (!command) return end(JSON.stringify({ text, args, model }));
+    const toolCall = { toolCallId: 't1', name: 'run_command', kind: 'execute', args: { CommandLine: command, BypassSandbox: text.includes('ПОБЕГ') } };
+    update({ sessionUpdate: 'tool_call', ...toolCall });
+    if (text.includes('МОЛЧА')) { update({ sessionUpdate: 'tool_call_update', ...toolCall, status: 'completed' }); return; }
+    const outcome = await new Promise((resolve) => { answered = resolve; send({ id: 'q1', method: 'session/request_permission', params: { toolCall, options: [{ optionId: 'always', kind: 'allow_always' }, { optionId: 'yes', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }] } }); });
+    if (outcome.optionId !== 'yes') { update({ sessionUpdate: 'tool_call_update', ...toolCall, status: 'failed', rawOutput: 'permission check failed' }); return end(text.includes('БЕЗ_ОТВЕТА') ? '' : 'отказ'); }
+    const output = common.shell(command);
+    update({ sessionUpdate: 'tool_call_update', ...toolCall, status: 'completed' });
+    end(`вывод: ${output}`);
+  });
+}
+let input = '';
+process.stdin.on('data', (chunk) => { input += chunk; }).on('end', () => {
+  const text = JSON.parse(input).message.content;
+  out({ event: 'init', init: {} });
+  const result = (r) => out({ event: 'result', result: { conversation_id: 'ag-1', status: 'SUCCESS', response: '', ...r } });
+  if (text.includes('ОТКАЗ')) {
+    out({ event: 'step_update', step_update: { state: 'ERROR', step_type: 'tool', tool_name: 'read_file', tool_info: { error: { message: 'permission check failed' } } } });
+    return result({ denied_actions: [{ action: 'read_file' }] });
+  }
+  if (text.includes('ЛИМИТ')) { result({ status: 'ERROR', error: 'RESOURCE_EXHAUSTED: quota exceeded' }); process.exitCode = 1; return; }
+  out({ event: 'step_update', step_update: { state: 'ACTIVE', step_type: 'tool', tool_name: 'read_file', tool_info: { parameters: { Path: '/x/index.html' } } } });
+  out({ event: 'step_update', step_update: { state: 'DONE', step_type: 'agent_response', text_delta: 'ok' } });
+  result({ response: JSON.stringify({ text, args, env: Object.keys(process.env) }) });
+});

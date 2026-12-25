@@ -1,0 +1,63 @@
+#!/usr/bin/env node
+// Поддельный claude для автотестов: повторяет формат настоящей программы и не тратит лимиты.
+const { spawn } = require('node:child_process');
+const common = require('./common.js');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('2.1.332 (Claude Code)'); process.exit(0); }
+if (args[0] === 'auth' && require('node:fs').existsSync(`${process.env.HOME}/нет-входа`)) { console.log(JSON.stringify({ loggedIn: false })); process.exit(0); }
+if (args[0] === 'auth' && process.env.ANTHROPIC_API_KEY) { console.log(JSON.stringify({ loggedIn: true, authMethod: 'api_key' })); process.exit(0); }
+if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' })); process.exit(0); }
+if (args[0] === 'mcp') {
+  const name = args[4];
+  if (args[1] === 'remove') common.change('.claude.json', (s) => { delete s[name]; });
+  if (args[1] === 'add-json') common.change('.claude.json', (s) => { s[name] = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); });
+  return;
+}
+const out = (value) => process.stdout.write(JSON.stringify(value) + '\n');
+let text = '';
+process.stdin.on('data', (chunk) => { text += chunk; }).on('end', async () => {
+  const session_id = 'fake-session';
+  out({ type: 'system', subtype: 'init', model: 'fake-model', session_id });
+  if (text.includes('НЕТ_ВХОДА')) {
+    out({ type: 'assistant', error: 'authentication_failed', message: { content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } });
+    out({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login' });
+    process.exitCode = 1; return;
+  }
+  if (text.includes('ЗАБЫЛ') && args.includes('--resume')) {
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'No conversation found with session ID: fake-session' });
+    process.exitCode = 1; return;
+  }
+  if (args.some((a) => a.startsWith('Read,Glob,Grep,Edit,Write'))) common.edit(text, 'claude');
+  if (text.includes('ПАДЕНИЕ')) { console.error('boom'); process.exit(3); }
+  if (text.includes('ДОЛГО')) {
+    const helper = spawn('/bin/sleep', ['300'], { stdio: 'ignore' });
+    if (text.includes('УПРЯМО')) process.on('SIGTERM', () => {});
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: `/x/pids-${process.pid}-${helper.pid}` } }] } });
+    setInterval(() => {}, 1000); return;
+  }
+  out({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Glob', input: {} }] } });
+  const tool = common.wanted(text);
+  if (tool && args.includes('--permission-prompt-tool')) {
+    const { office, ...own } = JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers;
+    const ask = await (await fetch(office.url, { method: 'POST', headers: office.headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ask', arguments: { tool_name: `mcp__${tool.server}__${tool.tool}`, input: { а: 1 } } } }) })).json();
+    const answer = JSON.parse(ask.result.content[0].text), server = own[tool.server];
+    const env = Object.fromEntries(Object.entries(server?.env ?? {}).map(([k, v]) => [k, process.env[/^\$\{(\w+)\}$/.exec(v)?.[1]] ?? v]));
+    out({ type: 'result', subtype: 'success', is_error: false, session_id, result: answer.behavior === 'allow' ? await common.callTool(server, tool.tool, env) : `отказ: ${answer.message}`, permission_denials: answer.behavior === 'allow' ? [] : [{}] });
+    return;
+  }
+  const command = common.command(text);
+  if (command && args.includes('--permission-prompt-tool')) {
+    // Как настоящий claude: вопрос уходит инструменту MCP по адресу из --mcp-config.
+    const server = JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.office;
+    const call = async (method, params) => (await (await fetch(server.url, { method: 'POST', headers: { ...server.headers, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json()).result;
+    await call('initialize', { protocolVersion: '2025-06-18' });
+    const asked = await call('tools/call', { name: 'ask', arguments: { tool_name: 'Bash', input: { command } } });
+    const answer = JSON.parse(asked.content[0].text);
+    const result = answer.behavior === 'allow' ? `вывод: ${common.shell(command)}` : `отказ: ${answer.message}`;
+    out({ type: 'result', subtype: 'success', is_error: false, result, session_id, permission_denials: answer.behavior === 'allow' ? [] : [{}] });
+    return;
+  }
+  const result = text.includes('HTML') ? '<img src=x onerror="document.title=1"><b>жирный</b>' : JSON.stringify({ text, args, cwd: process.cwd(), env: Object.keys(process.env) });
+  out({ type: 'assistant', message: { content: [{ type: 'text', text: result }] } });
+  out({ type: 'result', subtype: 'success', is_error: false, result, session_id, permission_denials: [] });
+});

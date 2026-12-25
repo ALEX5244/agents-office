@@ -1,0 +1,72 @@
+#!/usr/bin/env node
+// Поддельный codex: повторяет вывод codex 0.180.0.
+const common = require('./common.js');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('codex-cli 0.180.0'); process.exit(0); }
+if (args[0] === 'login') { console.error('Logged in using ChatGPT'); process.exit(0); }
+if (args[0] === 'debug') {
+  console.log(JSON.stringify({ models: [{ slug: 'gpt-a', display_name: 'GPT-A', visibility: 'list' }, { slug: 'gpt-hidden', visibility: 'hide' }, { slug: 'gpt-b', display_name: 'GPT-B', visibility: 'list' }] }));
+  process.exit(0);
+}
+const CONFIG = '.codex/config.toml'; // внутри подделки это JSON
+if (args[0] === 'mcp') {
+  if (args[1] === 'remove') common.change(CONFIG, (s) => { delete s[args[2]]; });
+  if (args[1] === 'add') common.change(CONFIG, (s) => { s[args[2]] = args[3] === '--' ? { type: 'stdio', command: args[4], args: args.slice(5) } : { type: 'streamable_http', url: args[4], bearer_token_env_var: args[6] ?? null }; });
+  return;
+}
+if (args.includes('mcp')) { console.log(JSON.stringify([{ name: 'личный.сервер', enabled: true, transport: { type: 'stdio', command: '/bin/личный', args: ['тайна'] } }, ...Object.entries(common.servers(CONFIG)).map(([name, transport]) => ({ name, enabled: true, transport }))])); process.exit(0); }
+if (args[0] === 'app-server') { server(); return; }
+const out = (value) => console.log(JSON.stringify(value));
+function server() {
+  const send = (m) => process.stdout.write(JSON.stringify(m) + '\n');
+  const note = (method, params) => send({ method, params });
+  let answered, policy;
+  common.lines(async (m) => {
+    if (m.method === 'initialize') send({ id: m.id, result: {} });
+    if (m.method === 'thread/start') {
+      policy = process.env.HOME.includes('автопроверка') ? 'auto_review' : m.params.approvalsReviewer;
+      send({ id: m.id, result: { thread: { id: 'cx-1' }, approvalPolicy: m.params.approvalPolicy, approvalsReviewer: policy, activePermissionProfile: { id: /default_permissions="([\w-]+)"/.exec(args.join(' '))[1] } } });
+    }
+    if (m.id === 'q1') answered(m.result);
+    if (m.method !== 'turn/start') return;
+    send({ id: m.id, result: {} });
+    const text = m.params.input[0].text;
+    note('turn/started', {});
+    const end = (answer) => { note('item/completed', { item: { type: 'agentMessage', text: answer, phase: 'final_answer' } }); note('turn/completed', { turn: { status: 'completed' } }); };
+    if (text.includes('ЛИМИТ')) return note('turn/completed', { turn: { status: 'failed', error: { message: "You've hit your usage limit." } } });
+    common.edit(text, 'codex');
+    const tool = common.wanted(text);
+    if (tool) {
+      if (!text.includes('МОЛЧА')) {
+        const answer = await new Promise((resolve) => { answered = resolve; send({ id: 'q1', method: 'mcpServer/elicitation/request', params: { serverName: tool.server, mode: 'form', message: `Allow the ${tool.server} MCP server to run tool "${tool.tool}"?`, requestedSchema: { type: 'object', properties: text.includes('ФОРМА') ? { пароль: {} } : {} }, _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: tool.tool, tool_params: { а: 1 } } } }); });
+        if (answer.action !== 'accept') return end('отказ');
+      }
+      const key = /env_vars=\["(\w+)"\]/.exec(args.join(' '))?.[1];
+      const result = await common.callTool(common.servers(CONFIG)[tool.server], tool.tool, key ? { [key]: process.env[key] } : {});
+      note('item/completed', { item: { type: 'mcpToolCall', status: 'completed' } });
+      return end(result);
+    }
+    const command = common.command(text);
+    if (!command) return end(JSON.stringify({ text, args, env: Object.keys(process.env) }));
+    const extra = text.includes('ПОБЕГ') ? ',sandbox_permissions:"require_escalated"' : '';
+    note('rawResponseItem/completed', { item: { type: 'custom_tool_call', call_id: 'c1', name: 'exec', input: `await tools.exec_command({cmd:${JSON.stringify(command)}${extra}})` } });
+    const result = await new Promise((resolve) => { answered = resolve; send({ id: 'q1', method: 'item/commandExecution/requestApproval', params: { kind: 'command', itemId: 'i1', command, reason: null, commandActions: [{ type: /^cat /.test(command) ? 'read' : 'unknown', command }] } }); });
+    if (result.decision !== 'accept') { note('item/completed', { item: { type: 'commandExecution', id: 'i1', status: 'declined' } }); return end('отказ'); }
+    end(`вывод: ${common.shell(command)}`);
+  });
+}
+let text = '';
+process.stdin.on('data', (chunk) => { text += chunk; }).on('end', () => {
+  if (text.includes('НЕТ_ВХОДА')) { console.error('Error: Not logged in. Run `codex login` or set CODEX_API_KEY.'); process.exit(1); }
+  out({ type: 'thread.started', thread_id: 'cx-1' });
+  out({ type: 'turn.started' });
+  if (text.includes('ЛИМИТ')) {
+    out({ type: 'error', message: "You've hit your usage limit." });
+    out({ type: 'turn.failed', error: { message: "You've hit your usage limit." } });
+    process.exitCode = 1; return;
+  }
+  out({ type: 'item.completed', item: { type: 'agent_message', text: 'Сейчас посмотрю', phase: 'commentary' } });
+  out({ type: 'item.completed', item: { type: 'command_execution', command: 'x', aggregated_output: 'Command denied by sandbox', exit_code: 1, status: 'failed' } });
+  out({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify({ text, args, env: Object.keys(process.env) }), phase: 'final_answer' } });
+  out({ type: 'turn.completed', usage: {} });
+});
