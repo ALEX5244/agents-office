@@ -139,8 +139,8 @@ body:is(.setting,.tooling) :is(#scene,main,#teamopen,#toolsopen,#pick,#dir){disp
 #stage .stars{visibility:hidden}[data-phase=night] #stage .stars{visibility:visible}
 /* Ссылки и картинки */
 .answer a{color:light-dark(#1d47ad,#a9c1ff);text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere;cursor:pointer}[data-phase=evening] .answer a{color:#ffc9a6}
-.pics{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}.pics button{padding:0;min-height:0;background:var(--bg);border:2px solid var(--line);overflow:hidden;line-height:0;cursor:zoom-in}#history .pics button{padding:0}
-.pics img{display:block;max-width:min(100%,420px);max-height:320px;object-fit:contain}.pics.small img{width:72px;height:72px;object-fit:cover}
+.pics{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px;margin:8px 0}.pics button{max-width:min(100%,424px);padding:0;min-height:0;background:var(--bg);border:2px solid var(--line);overflow:hidden;line-height:0;cursor:zoom-in}#history .pics button{padding:0}
+.pics img{display:block;max-width:100%;max-height:320px;object-fit:contain}.pics.small img{width:72px;height:72px;object-fit:cover}
 .clips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}.clip{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:4px 12px;border-radius:14px;background:var(--soft);font-size:15px;overflow-wrap:anywhere}.clip button{min-height:28px;width:28px;padding:0;flex:none;border-radius:50%;background:var(--red);color:#fff;font-size:18px;line-height:1}
 .montage{margin:12px 0;padding:14px;border:2px solid var(--line);border-radius:16px;min-width:0}.montage .plan{margin:8px 0;overflow-wrap:anywhere}.montage .plan p{margin:0 0 4px!important;max-width:none}.montage video{display:block;max-width:100%;max-height:min(70vh,560px);border-radius:12px;background:#000;margin:10px 0}
 #photos{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:10px;align-items:center;scroll-margin-bottom:170px}.pic{position:relative}.pic .pics{margin:0}.pic .drop1{position:absolute;top:-8px;right:-8px;min-height:28px;width:28px;padding:0;border-radius:50%;background:var(--red);color:#fff;font-size:18px;line-height:1}

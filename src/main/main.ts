@@ -21,7 +21,9 @@ import { gitProblem } from './git.ts';
 import { cleanMe } from '../shared/me.ts';
 import { MediaStore } from './media.ts';
 import { mediaNote, montageRules, readMontage, type Material, type Media } from '../shared/montage.ts';
+import { measure, paint } from './painter.ts';
 import { photoType, Photos } from './photos.ts';
+import { fieldOf, photoFields, readDrawings } from '../shared/drawing.ts';
 import { safeUrl } from '../shared/links.ts';
 import { isModelId, SettingsStore } from './settings.ts';
 import { install, Keys, openLogin } from './setup.ts';
@@ -70,6 +72,23 @@ function forAgent(name: string): string[] {
     writeFileSync(small, image.resize(width > height ? { width: Math.min(width, 2000) } : { height: Math.min(height, 2000) }).toJPEG(88), { mode: 0o600 });
   }
   return [small];
+}
+/** Поля фото, поверх которых можно рисовать. */
+async function fields(things: Material[]): Promise<string> {
+  const list = things.flatMap((m) => { const path = 'photo' in m && m.photo ? photos.path(m.photo) : null; return path ? [{ label: m.label, note: m.note, path }] : []; }).slice(-8);
+  if (!list.length) return '';
+  const sizes = await measure(list.map((p) => p.path)).catch(() => []);
+  return photoFields(list.flatMap((p, i) => (sizes[i] ? [{ ...p, ...fieldOf(sizes[i].width, sizes[i].height) }] : [])));
+}
+/** Рисунки из ответа превращает в картинки. О неудаче говорим прямо, а не молчим. */
+async function drawn(last: Extract<AgentEvent, { type: 'done' }>, things: Material[]): Promise<AgentEvent> {
+  const { text, drawings, problem } = readDrawings(last.text);
+  if (!drawings.length && !problem) return last;
+  const find = (label: string) => { const m = things.find((x) => x.label === label); return m && 'photo' in m && m.photo ? photos.path(m.photo) : null; };
+  const made = drawings.length ? await paint(drawings, find).catch(() => ['его не удалось показать']) : [];
+  const images = made.flatMap((x) => (typeof x === 'string' ? [] : [photos.save(x)]));
+  const why = problem ?? made.find((x) => typeof x === 'string');
+  return { ...last, text: [text || (images.length ? 'Готово.' : ''), why ? `Рисунок не получился: ${why}. Продолжи разговор и попроси это исправить.` : ''].filter(Boolean).join('\n\n'), ...(images.length ? { images: [...(last.images ?? []), ...images] } : {}) };
 }
 const installing = new Map<AgentId, { stopped: boolean; stop: () => Promise<void> }>();
 let quitting = false;
@@ -325,12 +344,12 @@ function registerApi() {
     const things = materials(talk, q);
     // О монтаже говорим агенту, только когда он нужен: лишний текст тратит лимиты.
     const montage = things.length > 0 && (!!q.media?.length || talk.some((e) => e.montage || e.media) || ABOUT_VIDEO.test(q.text));
-    const text = [q.text, q.extra, montage ? montageRules(things) : ''].filter(Boolean).join('\n\n');
     let sessionId = nativeSession(talk, q.edit);
     let mine: ToolServer[] = [], without = '', withPhotos = false;
     let copy: Copy | undefined;
     let last = { type: 'stopped' } as AgentEvent;
     try {
+      const text = [q.text, q.extra, montage ? montageRules(things) : '', adapter.drawsWithCode ? await fields(things) : ''].filter(Boolean).join('\n\n');
       mine = await tools.active(id);
       if (mine.length && adapter.keyReadOnly && keys.has(id)) { mine = []; without = `без инструментов: с API-ключом ${NAMES[id]} их не поддерживает`; }
       // С инструментами программа работает в другом режиме, поэтому прежний разговор напоминаем текстом.
@@ -367,6 +386,7 @@ function registerApi() {
         const { text: said, montage: plan, problem } = readMontage(last.text, things);
         last = { ...last, text: problem ? `${said}\n\nПлан монтажа не подошёл: ${problem}. Продолжи разговор и попроси это исправить.`.trim() : said || 'План готов.', ...(plan ? { montage: plan } : {}) };
       }
+      if (last.type === 'done' && adapter.drawsWithCode && !job.stopped) { send({ type: 'status', text: 'Заканчиваю' }); last = await drawn(last, things); }
       if (last.type === 'error') last = { ...last, message: explain(id, last.message) };
       if (copy) last = await settle(copy, last, after);
       if (last.type === 'done' && without) last = { ...last, note: [last.note, without].filter(Boolean).join(' · ') };

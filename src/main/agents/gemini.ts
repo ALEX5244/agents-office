@@ -180,6 +180,10 @@ function geminiSession(o: StartOptions, ask: NonNullable<StartOptions['ask']>, o
   };
 }
 
+/** Об исчерпанном лимите agy иногда сообщает как об обычном ответе. Длинный ответ, где это лишь упомянуто, не трогаем. */
+const limitAnswer = (event: AgentEvent): AgentEvent => (event.type === 'done' && event.text.length < 400 && /^\W*(individual )?quota (reached|exceeded)/i.test(event.text)
+  ? { type: 'error', message: commonProblem('Gemini', { code: 0, stdout: '', stderr: '' } as unknown as ProcessResult, event.text)! } : event);
+
 export const gemini: AgentAdapter = {
   id: 'gemini',
   program: 'agy',
@@ -209,8 +213,8 @@ export const gemini: AgentAdapter = {
     });
   },
 
-  start(o, onEvent) {
-    const { ask } = o;
+  start(o, tell) {
+    const { ask } = o, onEvent = (event: AgentEvent) => tell(limitAnswer(event));
     // Обычный режим agy принимает только текст, фото понимает режим с вопросами.
     if (ask && (o.edit || o.tools?.length || o.photos?.length)) {
       return prepared('Gemini', async () => {

@@ -148,6 +148,7 @@ export const claude: AgentAdapter = {
   id: 'claude',
   program: 'claude',
   keyVar: 'ANTHROPIC_API_KEY',
+  drawsWithCode: true,
 
   async check(file, env, cwd) {
     const version = await capture({ file, args: ['--version'], cwd, env });

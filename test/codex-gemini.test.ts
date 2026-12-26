@@ -73,6 +73,7 @@ test('Gemini: пустой ответ после отказа не выдаёт�
 test('лимит и вход: понятные сообщения', async () => {
   assert.match((await run(codex, 'ЛИМИТ')).last.message, /Лимит Codex исчерпан/);
   assert.match((await run(gemini, 'ЛИМИТ')).last.message, /Лимит Gemini исчерпан/);
+  const quota = (await run(gemini, 'КВОТА')).last; assert.equal(quota.type, 'error'); assert.match(quota.message, /^Лимит Gemini исчерпан\. Обновится \d+ [а-я]+.*\d\d:\d\d\.$/);
   assert.match((await run(codex, 'НЕТ_ВХОДА')).last.message, /codex login/);
 });
 test('проверка и списки моделей: скрытые модели и почта не показываются', async () => {

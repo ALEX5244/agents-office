@@ -13,6 +13,8 @@ exports.picture = (text, dir) => {
 };
 /** Ответ с планом монтажа: ПЛАН={…} в задании. */
 exports.plan = (text) => { const m = /ПЛАН=(\{.*\})/.exec(text); return m && `Сделаю так.\n<<<МОНТАЖ\n${m[1]}\nМОНТАЖ>>>`; };
+/** Рисунок кодом: РИСУЙ=<svg…> в задании, до конца строки. */
+exports.draw = (text) => { const m = /РИСУЙ=(.+)/.exec(text); return m && `Вот рисунок.\n${m[1].split('||').map((x) => `<<<РИСУНОК\n${x}\nРИСУНОК>>>`).join('\n')}`; };
 exports.command = (text) => /КОМАНДА=(.+)/.exec(text)?.[1];
 exports.shell = (command) => execFileSync('/bin/sh', ['-c', command], { encoding: 'utf8' });
 exports.lines = (onValue) => {

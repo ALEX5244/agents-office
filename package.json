@@ -1,7 +1,7 @@
 {
   "name": "agents-office",
   "productName": "Офис агентов",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "license": "MIT",
   "description": "Один офис для нескольких ИИ-агентов",
@@ -10,7 +10,7 @@
     "build": "node scripts/build.mjs",
     "check": "tsc --noEmit",
     "test": "node --test 'test/*.test.ts'",
-    "test:app": "npm run build && (node test/app.e2e.mjs & A=$!; node test/ask.e2e.mjs & B=$!; node test/history.e2e.mjs & C=$!; node test/tools.e2e.mjs & E=$!; node test/desk.e2e.mjs & G=$!; node test/photos.e2e.mjs & P=$!; node test/montage.e2e.mjs & M=$!; node test/setup.e2e.mjs; D=$?; wait $A && wait $B && wait $C && wait $E && wait $G && wait $P && wait $M && exit $D)",
+    "test:app": "npm run build && (node test/app.e2e.mjs & A=$!; node test/ask.e2e.mjs & B=$!; node test/history.e2e.mjs & C=$!; node test/tools.e2e.mjs & E=$!; node test/desk.e2e.mjs & G=$!; node test/photos.e2e.mjs & P=$!; node test/montage.e2e.mjs & M=$!; node test/drawing.e2e.mjs & R=$!; node test/setup.e2e.mjs; D=$?; wait $A && wait $B && wait $C && wait $E && wait $G && wait $P && wait $M && wait $R && exit $D)",
     "icon": "node scripts/icon.mjs",
     "app": "npm run build && node scripts/app.mjs",
     "dmg": "npm run app && node scripts/dmg.mjs",

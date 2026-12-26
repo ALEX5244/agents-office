@@ -25,6 +25,7 @@ function acp() {
     const text = m.params.prompt[0].text;
     const end = (answer) => { update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: answer } }); send({ id: m.id, result: { stopReason: 'end_turn' } }); };
     if (text.includes('ЛИМИТ')) return send({ id: m.id, error: { code: 1, message: 'RESOURCE_EXHAUSTED: quota exceeded' } });
+    if (text.includes('КВОТА')) return end('⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 141h20m31s.');
     if (text.includes('ДОБАВЬ')) common.edit(text, 'gemini');
     const tool = common.wanted(text);
     if (tool) {
@@ -59,6 +60,7 @@ process.stdin.on('data', (chunk) => { input += chunk; }).on('end', () => {
     out({ event: 'step_update', step_update: { state: 'ERROR', step_type: 'tool', tool_name: 'read_file', tool_info: { error: { message: 'permission check failed' } } } });
     return result({ denied_actions: [{ action: 'read_file' }] });
   }
+  if (text.includes('КВОТА')) return result({ response: '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 141h20m31s.' });
   if (text.includes('ЛИМИТ')) { result({ status: 'ERROR', error: 'RESOURCE_EXHAUSTED: quota exceeded' }); process.exitCode = 1; return; }
   out({ event: 'step_update', step_update: { state: 'ACTIVE', step_type: 'tool', tool_name: 'read_file', tool_info: { parameters: { Path: '/x/index.html' } } } });
   out({ event: 'step_update', step_update: { state: 'DONE', step_type: 'agent_response', text_delta: 'ok' } });
