@@ -21,11 +21,13 @@ await page.click('#enter'); await canvas.waitFor(); await page.waitForTimeout(90
 assert.equal(await page.locator('#t').isVisible(), false); assert.equal(await talk.isVisible(), false);
 const mugs = page.locator('#walk .mugs');
 /** Держим клавишу, пока координата не дойдёт до нужной: время зависит от нагрузки, а место нет. */
-const go = async (key, axis, sign, value) => { await page.keyboard.down(key); try { await page.waitForFunction(([a, s, v]) => Math.sign(document.querySelector('#walk canvas').dataset[a] - v) === s, [axis, sign, value], { timeout: 15000 }); } finally { await page.keyboard.up(key); } };
+const go = async (key, axis, sign, value) => { await page.keyboard.down(key); try { await page.waitForFunction(([a, s, v]) => Math.sign(document.querySelector('#walk canvas').dataset[a] - v) === s, [axis, sign, value], { timeout: 15000 }); } catch (e) { console.log(`не дошли: ${key} ${axis} ${value}; ${await where()}`); throw e; } finally { await page.keyboard.up(key); } };
 const where = () => page.evaluate(() => { const c = document.querySelector('#walk canvas'), s = document.querySelector('#walk .said'); return `${c?.dataset.x} ${c?.dataset.z}, сказано: ${s?.hidden ? '' : s?.textContent}, кнопки: ${[...document.querySelectorAll('#walk button')].filter((b) => b.offsetParent).map((b) => b.textContent)}`; });
 /** Кидаем, пока не услышим нужное. */
 const until = async (text, tries = 12) => { for (let i = 0; i < tries; i++) { await page.keyboard.press('r'); try { await said.getByText(text).waitFor({ timeout: 1500 }); return; } catch {} } assert.fail(`не дождались: ${text}; ${await where()}`); };
-const goOut = async () => { await go('w', 'z', -1, 3.6); assert.equal(await mugs.getByText('R:').isVisible(), false); await go('d', 'x', 1, 11);  await mugs.getByText('R:').waitFor(); };
+/** Встаём напротив двери. На занятом Mac клавиша отпускается позже, и человек проскакивает дальше: тогда возвращаемся. */
+const atDoor = async () => { await go('w', 'z', -1, 3.6); for (let i = 0; i < 4 && Number(await canvas.getAttribute('data-z')) < 2.9; i++) await go('s', 'z', 1, 3.1); };
+const goOut = async () => { await atDoor(); assert.equal(await mugs.getByText('R:').isVisible(), false); await go('d', 'x', 1, 11);  await mugs.getByText('R:').waitFor(); };
 await goOut(); await said.getByText('Кидай снежки').waitFor(); await page.waitForTimeout(500); await shot('120-door.png');
 console.log('ок: вышли на улицу через дверь');
 await go('w', 'z', -1, -10); await page.waitForTimeout(300); await shot('121-corner.png');

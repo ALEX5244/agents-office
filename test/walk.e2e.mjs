@@ -55,6 +55,10 @@ console.log('ок: щелчок ведёт по полу, протяжка кр�
 // Снова войти: место и камера исходные. Кот справа.
 await page.keyboard.press('Escape'); await page.locator('#t').waitFor(); assert.equal(await page.locator('#walk canvas').count(), 0);
 await page.click('#enter'); await canvas.waitFor(); await walkTo('w', 'кота'); await talk.click(); await said.getByText('Мур').waitFor();
+// Кот засыпает, а если погладить, просыпается
+const cat = (state) => page.waitForFunction((v) => document.querySelector('#walk canvas').dataset.cat === v, state, { timeout: 10000 });
+await cat('sit'); await page.evaluate(() => { document.documentElement.dataset.nap = 'on'; }); await cat('sleep'); await shot('140-nap.png');
+await talk.click(); await said.getByText('Кот проснулся').waitFor(); await page.evaluate(() => { delete document.documentElement.dataset.nap; }); await cat('sit');
 await page.keyboard.press('Space'); await page.waitForTimeout(250); await shot('108-cat.png');
 // Все времена суток и лето без украшений
 for (const [name, date] of [['evening', [2026, 11, 29, 20]], ['night', [2026, 11, 29, 2]], ['summer', [2026, 6, 1, 14]]]) {
@@ -73,4 +77,4 @@ await panel.getByText('Правки ждут твоего решения в об
 await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.locator('#stage').waitFor();
 assert.deepEqual(problems, []);
 await app.close(); rmSync(root, { recursive: true, force: true });
-console.log('ок: кот мурчит, вход и выход повторяются, на вопрос можно ответить в комнате');
+console.log('ок: кот мурчит, спит и просыпается, вход и выход повторяются, на вопрос можно ответить в комнате');
