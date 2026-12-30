@@ -3,13 +3,14 @@ import { JobQueue } from '../shared/queue.ts';
 import type { AgentEvent, AgentId, AgentInfo, ChangedFile, ChangeSet, Decision, HistoryEntry, Mode, OfficeApi } from '../shared/types.ts';
 import { Boss } from './boss.ts';
 import { $, button, el } from './dom.ts';
-import { isDark, phaseNow, THEMES, type Theme } from '../shared/daytime.ts';
+import { isDark, isFestive, phaseNow, THEMES, type Theme } from '../shared/daytime.ts';
 import { Character, LOOKS, wait, type Look } from './office.ts';
 import type { Media } from '../shared/montage.ts';
 import { montageBox, videoProgress } from './montage.ts';
 import { Attach, fillText, gallery, mediaChip } from './photos.ts';
 import { Mirror, Team } from './setup.ts';
 import { Toolbox } from './tools.ts';
+import { enter, type Guest } from './walk.ts';
 
 declare global { interface Window { office: OfficeApi } }
 const office = window.office;
@@ -52,6 +53,9 @@ class Desk {
   #info: AgentInfo | null = null;
   #runId: string | null = null;
   #latest = '';
+  #questions: NonNullable<Guest['ask']>[] = [];
+  #result: Guest['result'];
+  #doing = '';
   #status = el('p', { className: 'st' });
   #task = el('p', { className: 'task' });
   #asks = el('div', { className: 'asks' });
@@ -92,6 +96,12 @@ class Desk {
     const i = this.#info;
     return this.#queue.busy || (i ? !i.skipped && (i.state === 'ready' || i.met) : known.includes(this.look.id));
   }
+  /** То же самое для объёмного офиса. */
+  get guest(): Guest { return { look: this.look, state: this.state, task: this.#doing, latest: this.#latest, trouble: this.ready || this.#queue.busy ? '' : this.trouble, ask: this.#questions[0], result: this.#result && { ...this.#result, canTalk: !!this.thread } }; }
+  halt() { void this.#halt(); }
+  /** Чем продолжить последний разговор, если папка та же. */
+  get thread() { return this.#talk?.status === 'done' && this.#talk.project === projectDir ? this.#talk.thread : undefined; }
+  #talk: HistoryEntry | undefined;
   seat(place: { index: number; of: number } | null) { this.#who.seat(place); this.#card.hidden = !place; }
   get skipped() { return !!this.#info?.skipped; }
   check(action = () => office.checkAgent(this.look.id)) { return this.#refresh(action); }
@@ -157,19 +167,25 @@ class Desk {
 
   #deliver(job: Job, r: Result) {
     if (r.kind === 'done') answered();
+    this.#talk = r.entry;
+    this.#result = { n: (this.#result?.n ?? 0) + 1, good: r.kind === 'done', task: job.text, text: r.answer, canTalk: false,
+      show: () => [answerBox(r.answer), ...drawn(r.entry), el('small', { textContent: r.notes.filter(Boolean).join(' · ') }), ...(r.changes ? [el('p', { textContent: 'Правки ждут твоего решения в обычном виде.' })] : [])] };
     if (job.slot) job.slot(r); else addResult(this.look, job.text, r);
   }
 
   /** Вопрос агента. Команду показываем целиком и только как текст. */
   #ask(runId: string, askId: string, kind: 'command' | 'search' | 'tool', text: string) {
     const decide = (allow: boolean) => {
-      box.remove();
+      box.remove(); this.#questions = this.#questions.filter((q) => q !== question);
       void office.answer(runId, askId, allow);
       this.#progress(allow ? 'Ты разрешил, продолжаю' : 'Ты не разрешил');
       this.#bubble(this.#latest);
     };
+    const title = { command: 'Можно выполнить эту команду в копии проекта?', search: 'Можно поискать это в интернете?', tool: 'Можно вызвать этот инструмент?' }[kind];
+    const question = { title, text, decide };
+    this.#questions.push(question);
     const box = el('div', { className: 'perm', role: 'alertdialog', ariaLabel: `${this.look.name} спрашивает разрешение` },
-      el('p', { textContent: { command: 'Можно выполнить эту команду в копии проекта?', search: 'Можно поискать это в интернете?', tool: 'Можно вызвать этот инструмент?' }[kind] }),
+      el('p', { textContent: title }),
       el('pre', { textContent: text, tabIndex: 0 }),
       el('div', { className: 'row' }, el('button', { type: 'button', textContent: 'Разрешить', onclick: () => decide(true) }),
         el('button', { type: 'button', textContent: 'Нет', onclick: () => decide(false) })));
@@ -187,7 +203,7 @@ class Desk {
     const runId = this.#runId = crypto.randomUUID();
     const folder = folderName();
     let final: Final | null = null;
-    this.#task.textContent = job.text;
+    this.#task.textContent = this.#doing = job.text;
     this.#stop.disabled = false;
     this.#stop.hidden = false;
     this.#progress('Берёт задание');
@@ -198,7 +214,7 @@ class Desk {
         if (event.type === 'done' || event.type === 'error' || event.type === 'stopped') {
           final = event;
           this.#stop.hidden = true;
-          this.#asks.replaceChildren();
+          this.#asks.replaceChildren(); this.#questions = [];
           if (event.type === 'error') { this.#progress('Не получилось'); this.#deliver(job, { kind: 'error', answer: event.message, notes: [job.model, folder], entry: event.entry }); }
           if (event.type === 'stopped') { this.#progress('Остановлен'); this.#deliver(job, { kind: 'stopped', answer: 'Остановлено: ты нажал «Стоп».', notes: [folder], entry: event.entry }); }
           resolve(event);
@@ -622,14 +638,36 @@ void office.getState().then((state) => {
   const dress = () => {
     const phase = phaseNow(theme.value as Theme), root = document.documentElement.dataset;
     if (root.phase !== phase) { root.phase = phase; root.theme = isDark(phase) ? 'dark' : 'light'; }
+    root.festive = String(isFestive());
   };
   theme.onchange = () => { dress(); void office.setTheme(theme.value as Theme); };
   dress();
   setInterval(dress, 30_000);
   addEventListener('focus', dress); // Mac мог проспать смену времени суток
   known = state.team;
-  boss.look(state.me);
-  new Mirror(state.me, (me) => { boss.look(me); void office.setMe(me); });
+  let me = state.me, leave: (() => void) | null = null;
+  boss.look(me);
+  new Mirror(me, (next) => { me = next; boss.look(me); void office.setMe(me); });
+  // Прогулка по объёмному офису. Обычный вид в это время спрятан, агенты продолжают работать.
+  const walking = (on: boolean) => { document.body.classList.toggle('walking', on); $('walk').hidden = !on; };
+  $('enter').onclick = () => {
+    if (leave) return;
+    walking(true); scrollTo(0, 0);
+    leave = enter($('walk'), {
+      me, team: () => [...desks.values()].filter((d) => d.present).map((d) => d.guest),
+      folder: folderName, stop: (id) => desks.get(id)!.halt(),
+      // Отсюда уходят только задания для чтения: правки человек включает в обычном виде.
+      give: (id, text, keep) => {
+        const desk = desks.get(id)!;
+        if (!projectDir) return 'Сначала выйди и выбери папку.';
+        if (!desk.ready) return `Задание не отправлено: ${troubles([id])}.`;
+        desk.add({ text, edit: false, thread: keep ? desk.thread : undefined });
+        return '';
+      },
+      left: () => { leave?.(); leave = null; walking(false); $('enter').focus(); },
+    });
+    if (!leave) { walking(false); hint('На этом Mac не получилось показать объёмный офис.'); }
+  };
   arrange();
   showFolder(state.projectDir);
   if (!state.setupDone) team!.show(true);

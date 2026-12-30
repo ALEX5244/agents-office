@@ -147,3 +147,27 @@ body:is(.setting,.tooling) :is(#scene,main,#teamopen,#toolsopen,#pick,#dir){disp
 .sendrow{grid-column:1;display:flex;flex-wrap:wrap;gap:0 16px;align-items:center}#photoadd{background:var(--soft);border:2px solid var(--line)}#f.drop #t{border-color:var(--red);border-style:dashed}
 .look{border:0;border-radius:14px;padding:14px;background:var(--bg);color:var(--ink);max-width:94vw;max-height:94vh}.look::backdrop{background:#000a}.look img{display:block;max-width:100%;max-height:calc(94vh - 100px);margin:0 auto 12px}.look button{background:var(--soft);border:2px solid var(--line)}
 @media(max-width:620px){.sendrow{gap:4px 10px}#photoadd{font-size:14px;min-height:36px;padding:0 10px}.sendrow label.edit{font-size:14px;line-height:1.2;min-height:36px;gap:8px}.send #hint{font-size:13px;line-height:1.3;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.send #hint.problem{-webkit-line-clamp:unset}}
+:root:not([data-festive=true]) .festive{display:none}
+[data-festive=true] .bub{margin-top:-1.2%}
+[data-festive=true][data-phase=day]{--sky:#a9c6e6}
+.drift{fill:light-dark(#fff,#cdd6f7)}.snow{fill:#fff}.snow use{animation:snow 6s infinite linear}.snow .late{animation-delay:-3s}
+@keyframes snow{from{transform:translateY(-95px)}to{transform:translateY(95px)}}
+#garland .glow{animation:twinkle 1.4s infinite alternate ease-in-out}#garland .late{animation-delay:-1.4s}
+:is([data-phase=evening],[data-phase=night]) #garland .glow{filter:drop-shadow(0 0 4px #ffd84a)}
+#tree .bulbs{fill:#fff3b0;animation:twinkle 1.4s infinite alternate ease-in-out}#tree .late{animation-delay:-1.4s}
+:is([data-phase=evening],[data-phase=night]) #tree :is(.bulbs,.star){filter:drop-shadow(0 0 4px #ffd84a)}
+@keyframes twinkle{from{opacity:1}to{opacity:.25}}
+.wire{stroke:light-dark(#14204a,#6b78c4)}
+/* Прогулка по объёмному офису */
+#enter{position:absolute;right:16px;bottom:16px;background:#fff;color:#14204a;box-shadow:0 2px 0 #14204a55}
+.walking :is(#stage,#enter,main,.folder){display:none}.walking{overflow:hidden}
+#walk{position:relative;height:calc(100dvh - 68px);background:var(--sky)}#walk canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;outline:0}
+#walk>:is(p,button){position:absolute;margin:0;background:#fff;color:#14204a}#walk p{border-radius:10px;padding:8px 14px;font-size:14px;max-width:min(560px,calc(100% - 32px));pointer-events:none}
+#walk .help{left:16px;top:16px;max-width:calc(100% - 180px)}#walk .leave{right:16px;top:16px}#walk .talk{left:50%;bottom:20px;transform:translateX(-50%);background:var(--red);color:#fff}
+#walk .said{left:50%;bottom:78px;transform:translateX(-50%);font-size:16px;width:max-content}
+#walk .panel{position:absolute;right:16px;top:76px;bottom:16px;width:min(430px,calc(100% - 32px));height:fit-content;max-height:calc(100% - 92px);overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:14px;background:var(--bg);color:var(--ink);box-shadow:0 4px 24px #0005}
+.panel>*{flex:none}#walk .panel :is(h2,p){margin:0;padding:0}#walk .panel .perm p{padding:0}.panel .foot button,.panel .title button{flex:none}.panel .title,.panel .foot{display:flex;gap:12px;align-items:center;justify-content:space-between}.panel button{background:var(--soft);border:2px solid var(--line)}.panel .main{background:var(--red);border:0;color:#fff;font-weight:700}
+.panel .top{display:flex;flex-direction:column;gap:8px;align-items:flex-start}.panel .top>*{max-width:100%}.panel .now{font-weight:500}.panel .q{font-weight:500;white-space:pre-wrap;overflow-wrap:anywhere;max-height:4.6em;overflow-y:auto}.panel .answer{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.panel .perm{align-self:stretch}.panel .perm pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow-y:auto;margin:8px 0}.panel .perm button{background:#fff;color:#14204a}.panel .keep{display:flex;gap:10px;align-items:center;min-height:36px}.panel .keep input{width:20px;height:20px;accent-color:var(--red)}.panel .bad{color:light-dark(#b3261a,#ff9c90);font-weight:500}.panel .bad:empty{display:none}
+#walk .mugs{position:absolute;left:16px;bottom:20px;display:flex;gap:8px}.mugs button{background:#fff;color:#14204a}
+#walk>:is(p,button),#walk .mugs button{box-shadow:0 1px 8px #0004}

@@ -1,7 +1,7 @@
 {
   "name": "agents-office",
   "productName": "Офис агентов",
-  "version": "0.4.0",
+  "version": "0.7.1",
   "private": true,
   "license": "MIT",
   "description": "Один офис для нескольких ИИ-агентов",
@@ -10,7 +10,7 @@
     "build": "node scripts/build.mjs",
     "check": "tsc --noEmit",
     "test": "node --test 'test/*.test.ts'",
-    "test:app": "npm run build && (node test/app.e2e.mjs & A=$!; node test/ask.e2e.mjs & B=$!; node test/history.e2e.mjs & C=$!; node test/tools.e2e.mjs & E=$!; node test/desk.e2e.mjs & G=$!; node test/photos.e2e.mjs & P=$!; node test/montage.e2e.mjs & M=$!; node test/drawing.e2e.mjs & R=$!; node test/setup.e2e.mjs; D=$?; wait $A && wait $B && wait $C && wait $E && wait $G && wait $P && wait $M && wait $R && exit $D)",
+    "test:app": "npm run build && (node test/app.e2e.mjs & A=$!; node test/ask.e2e.mjs & B=$!; node test/history.e2e.mjs & C=$!; node test/tools.e2e.mjs & E=$!; node test/desk.e2e.mjs & G=$!; node test/photos.e2e.mjs & P=$!; node test/montage.e2e.mjs & M=$!; node test/drawing.e2e.mjs & R=$!; node test/setup.e2e.mjs; D=$?; wait $A && wait $B && wait $C && wait $E && wait $G && wait $P && wait $M && wait $R && exit $D) && (node test/walk.e2e.mjs & W=$!; node test/study.e2e.mjs & Y=$!; node test/life.e2e.mjs & L=$!; node test/play.e2e.mjs & Q=$!; node test/yard.e2e.mjs; Z=$?; wait $W && wait $Y && wait $L && wait $Q && exit $Z)",
     "icon": "node scripts/icon.mjs",
     "app": "npm run build && node scripts/app.mjs",
     "dmg": "npm run app && node scripts/dmg.mjs",
@@ -23,6 +23,7 @@
     "electron": "^45.8.2",
     "esbuild": "^0.28.2",
     "playwright-core": "^1.66.1",
+    "three": "^0.188.0",
     "typescript": "^7.1.2"
   }
 }

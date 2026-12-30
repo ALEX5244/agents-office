@@ -19,7 +19,7 @@ renameSync(inside('MacOS', 'Electron'), inside('MacOS', EXE));
 cpSync('assets/icon.icns', inside('Resources', 'icon.icns'));
 // Тексты лицензий того, что лежит внутри приложения.
 mkdirSync(inside('Resources', 'Licenses'));
-for (const [from, to] of [['LICENSE', 'Agents-Office.txt'], ['node_modules/electron/dist/LICENSE', 'Electron.txt'], ['node_modules/electron/dist/LICENSES.chromium.html', 'Chromium.html'], ['node_modules/@fontsource-variable/rubik/LICENSE', 'Rubik.txt']]) cpSync(from, inside('Resources', 'Licenses', to));
+for (const [from, to] of [['LICENSE', 'Agents-Office.txt'], ['node_modules/electron/dist/LICENSE', 'Electron.txt'], ['node_modules/electron/dist/LICENSES.chromium.html', 'Chromium.html'], ['node_modules/@fontsource-variable/rubik/LICENSE', 'Rubik.txt'], ['node_modules/three/LICENSE', 'Three.js.txt']]) cpSync(from, inside('Resources', 'Licenses', to));
 cpSync('dist', inside('Resources', 'app', 'dist'), { recursive: true });
 writeFileSync(inside('Resources', 'app', 'package.json'), JSON.stringify({ name: pkg.name, productName: NAME, version: pkg.version, main: pkg.main }));
 for (const [key, value] of Object.entries({

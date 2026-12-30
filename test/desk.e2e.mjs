@@ -46,7 +46,15 @@ await page.selectOption('#theme', 'light'); assert.ok((await look()).startsWith(
 await page.waitForTimeout(200); assert.equal(await app.evaluate(({ nativeTheme }) => nativeTheme.themeSource), 'light');
 await page.selectOption('#theme', 'dark'); assert.ok((await look()).startsWith('night,dark')); await page.waitForTimeout(200);
 assert.equal(await app.evaluate(({ nativeTheme }) => nativeTheme.themeSource), 'dark'); assert.equal(JSON.parse(readFileSync(join(data, 'settings.json'), 'utf8')).theme, 'dark');
-await page.selectOption('#theme', 'time'); await page.clock.setFixedTime(new Date());
+await page.selectOption('#theme', 'time');
+// Ёлка: только на праздники, и ничего не задевает
+for (const [month, day, stands] of [[10, 30, false], [11, 1, true], [0, 14, true], [0, 15, false], [6, 1, false], [11, 31, true]]) {
+  await page.clock.setFixedTime(new Date(2026, month, day, 12)); await page.evaluate(() => dispatchEvent(new Event('focus')));
+  for (const s of ['#tree', '#snowman', '#garland', '.hat >> nth=0']) assert.equal(await page.locator(s).isVisible(), stands, `${s} ${day}.${month + 1}`);
+}
+const touching = await page.evaluate(() => { const t = document.getElementById('tree').getBoundingClientRect(); return [...document.querySelectorAll('#desks > g, #boss .boss')].filter((g) => { const r = g.getBoundingClientRect(); return r.width && r.left < t.right && r.right > t.left && r.top < t.bottom && r.bottom > t.top; }).length; });
+assert.equal(touching, 0);
+await page.clock.setFixedTime(new Date());
 console.log('ок: кнопка всегда на виду, офис живёт по часам, тему можно закрепить');
 
 await page.fill('#t', 'Claude: ДОЛГО'); await mood('type'); await page.waitForTimeout(400); await shot('41-type.png'); await mood('rest');
